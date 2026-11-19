@@ -80,6 +80,10 @@
     @media (max-width:520px) { .top { flex-wrap:wrap; gap:8px 12px; } .top .actions { margin-left:auto; } .title-row { gap:7px; } }
     .personal-auth{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}.personal-form{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}.personal-form label{margin-right:2px}.personal-form input{width:min(220px,55vw);height:38px;border:1px solid var(--line);border-radius:9px;background:#0c1626;color:var(--text);padding:0 10px;font:inherit}.personal-form input:focus{outline:1px solid var(--blue)}.scan-table{min-width:0}.scan-table th,.scan-table td{padding:8px 5px}.my-symbol{display:flex;align-items:center;gap:2px;white-space:nowrap}.my-symbol button[data-detail]{border:0;background:none;padding:4px 2px;color:var(--blue);font-weight:750}.my-symbol .my-delete{border:0;background:none;padding:3px 5px;color:var(--muted);font-size:16px;line-height:1}.my-symbol .my-delete:hover{color:var(--red)}.personal-signals{display:grid;gap:10px}.personal-signal-group{display:grid;grid-template-columns:120px 1fr;align-items:start;gap:10px;border-bottom:1px solid var(--line);padding:0 0 10px}.personal-signal-group:last-child{border-bottom:0;padding-bottom:0}.personal-signal-group>strong{font-size:13px}.signal-chips{display:flex;gap:6px;flex-wrap:wrap}.signal-chip{border:1px solid #405675;border-radius:6px;padding:4px 8px;background:#182a42;color:#dce9fb;font-size:12px}.signal-chip:hover{border-color:var(--blue);color:#fff}.signal-chip small{display:block;color:var(--muted);font-size:9px;line-height:1.1}@media(max-width:600px){.panel{padding:14px}.personal-signal-group{grid-template-columns:96px 1fr;gap:6px}.scan-table th,.scan-table td{padding:7px 3px;font-size:11px}.my-symbol .my-delete{padding:2px}.personal-auth{max-width:100%}}
     .detail-ma-legend{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:7px 2px 6px;color:#465563;font:600 10px ui-monospace,SFMono-Regular,Menlo,monospace}.detail-ma-legend span{display:inline-flex;align-items:center;gap:5px}.detail-ma-legend i{display:inline-block;width:15px;height:3px;border-radius:2px}.detail-ma-legend .ma5{background:#f97316}.detail-ma-legend .ma20{background:#7c3aed}.detail-ma-legend .ma60{background:#0891b2}.detail-ma-legend .ma120{background:#334155}
+    .scan-table th:nth-child(1){width:9%}.scan-table th:nth-child(2){width:13%}.scan-table th:nth-child(3){width:13%}.scan-table th:nth-child(4){width:8%}.scan-table th:nth-child(5),.scan-table th:nth-child(6),.scan-table th:nth-child(7),.scan-table th:nth-child(8){width:10%}.scan-table th:nth-child(9){width:17%}
+    .scan-table th,.scan-table td{overflow:hidden;text-overflow:clip}.scan-table th button{display:block;max-width:100%;margin:auto;white-space:nowrap;overflow:hidden;letter-spacing:-.04em}
+    @media(max-width:600px){.scan-table th,.scan-table td{padding:5px 1px;font-size:9px;letter-spacing:-.03em;font-variant-numeric:tabular-nums}.scan-table th button{font-size:8px;padding:4px 0;letter-spacing:-.06em}.scan-table td.scan-date{font-size:7.5px;letter-spacing:-.04em}}
+    @media(max-width:380px){.scan-table th,.scan-table td{font-size:8px;padding-left:0;padding-right:0}.scan-table th button{font-size:7.5px}.scan-table td.scan-date{font-size:7px}}
   </style>
 </head>
 <body>
@@ -158,7 +162,7 @@
           <table class="scan-table" aria-label="美股訊號掃描結果">
             <thead><tr>
               <th><button data-sort="symbol" title="股票代碼">代號</button></th>
-              <th><button data-sort="close" title="收盤價">$</button></th>
+              <th><button data-sort="close" title="收盤價">收盤</button></th>
               <th><button data-sort="change_amount" title="漲跌金額（美元）">漲跌$</button></th>
               <th><button data-sort="change_pct" title="漲跌幅">%</button></th>
               <th><button data-sort="golden" title="近 3 個交易日內的黃金交叉日期，無訊號留白">金叉</button></th>
@@ -179,7 +183,7 @@
       <section class="panel ticker-lookup-panel" aria-labelledby="tickerLookupTitle"><div class="panelhead"><h2 id="tickerLookupTitle">查詢個股</h2><span class="sub">輸入美股代號，開啟價格、圖表與訊號</span></div><form id="tickerLookup" class="ticker-lookup" role="search"><div class="field"><label for="tickerLookupSymbol">股票代號</label><input id="tickerLookupSymbol" type="text" maxlength="20" placeholder="例如 AAPL" autocomplete="off" autocapitalize="characters" required></div><button type="submit">查詢詳細資料</button></form><p id="tickerLookupStatus" class="ticker-lookup-status" role="status" aria-live="polite"></p></section>
       <section class="panel" id="my-portfolio"><div class="panelhead"><div><h2 id="portfolioHeading">我的持股</h2><span class="sub" id="holdingCount">0 檔</span></div><span class="sub">資料庫保存 · 依此瀏覽器區分</span></div>
         <form id="personalHoldingForm" class="personal-form" autocomplete="off"><label class="sub" for="personalSymbol">新增股票代號</label><input id="personalSymbol" type="text" maxlength="20" placeholder="例如 AAPL" autocapitalize="characters" required><button type="submit">新增</button></form>
-        <div id="formError" class="error"></div><div class="tablewrap"><table class="scan-table" aria-label="我的持股訊號"><thead><tr><th>代號</th><th>$</th><th>漲跌$</th><th>%</th><th>金叉</th><th>轉正</th><th>轉負</th><th>死叉</th><th>爆量</th></tr></thead><tbody id="myHoldings"><tr><td colspan="9" class="empty">輸入代號即可新增持股</td></tr></tbody></table></div>
+        <div id="formError" class="error"></div><div class="tablewrap"><table class="scan-table" aria-label="我的持股訊號"><thead><tr><th>代號</th><th>收盤</th><th>漲跌$</th><th>%</th><th>金叉</th><th>轉正</th><th>轉負</th><th>死叉</th><th>爆量</th></tr></thead><tbody id="myHoldings"><tr><td colspan="9" class="empty">輸入代號即可新增持股</td></tr></tbody></table></div>
       </section>
       <section class="panel"><div class="panelhead"><div><h2>MACD 歷史圖</h2><span class="sub">日線最近 120 根</span></div><div class="charttop"><label class="sub" for="chartSymbol">代號</label><select id="chartSymbol" aria-label="選擇圖表股票"><option value="">目前無可選股票</option></select></div></div><div id="chartStats" class="chartstats"></div><div class="chartbox"><canvas id="macdChart" aria-label="MACD 線、訊號線與柱狀圖"></canvas></div><div class="chartlegend"><span class="key"><i class="swatch"></i>MACD 黑線</span><span class="key"><i class="swatch signal"></i>訊號線</span><span class="key"><i class="swatch hist"></i>柱狀圖（差值 ×10）</span><span class="key"><i class="swatch cross"></i>訊號線交叉</span><span class="key"><i class="swatch zero"></i>零軸穿越</span></div><div class="chartnote">柱狀圖 = MACD − 訊號線，圖中柱高以 10:1 放大；零軸以上為綠色、以下為紅色。金色圓點是黑線與訊號線交叉，青色菱形是 MACD 黑線穿越零軸。MACD 計算為 EMA(12) − EMA(26)，訊號線為其 EMA(9)。</div></section>
       <section class="panel"><div class="panelhead"><h2>訊號紀錄</h2><span id="signalAsOf" class="sub">我的持股</span></div><div class="personal-signals"><div class="personal-signal-group"><strong>金叉</strong><div id="signalGolden" class="signal-chips"></div></div><div class="personal-signal-group"><strong>爆量＋金叉</strong><div id="signalSpikeGolden" class="signal-chips"></div></div><div class="personal-signal-group"><strong>爆量＋負轉正</strong><div id="signalSpikePositive" class="signal-chips"></div></div></div></section>
@@ -195,7 +199,7 @@
     remarkDialog.addEventListener('click', event => {
       if (event.target === remarkDialog) remarkDialog.close();
     });
-    const $=s=>document.querySelector(s), money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n), pct=n=>(n>=0?'+':'')+n.toFixed(2)+'%';let chartData=[],personalSnapshot=null;
+    const $=s=>document.querySelector(s), money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n), stockPrice=n=>new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(Number(n)), pct=n=>(n>=0?'+':'')+n.toFixed(2)+'%';let chartData=[],personalSnapshot=null;
     const marketGroupStorageKey='denny777-market-group';
     const savedMarketGroup=localStorage.getItem(marketGroupStorageKey);
     if(savedMarketGroup&&[...$('#marketGroup').options].some(option=>option.value===savedMarketGroup))$('#marketGroup').value=savedMarketGroup;
@@ -245,7 +249,7 @@
       }
       const spikeDate = row.spike_dates?.at(-1) || '';
       const fields = [
-        [money(row.close), ''], [formatChangeAmount(row), row.change_pct >= 0 ? 'positive' : 'negative'], [pct(row.change_pct), row.change_pct >= 0 ? 'positive' : 'negative'],
+        [stockPrice(row.close), ''], [formatChangeAmount(row), row.change_pct >= 0 ? 'positive' : 'negative'], [pct(row.change_pct), row.change_pct >= 0 ? 'positive' : 'negative'],
         [row.golden, 'sigbull'], [row.positive, 'sigbull'], [row.negative, 'sigbear'], [row.death, 'sigbear'],
         [spikeDate, spikeDate ? 'volhot' : '']
       ];
@@ -796,7 +800,7 @@
           const remove = document.createElement('button'); remove.type='button'; remove.className='my-delete'; remove.dataset.delete=holding; remove.setAttribute('aria-label',`刪除 ${holding}`); remove.textContent='×'; symbolCell.append(remove);
           const row = rows.get(holding);
           if (row) {
-            const fields = [[money(row.close),''],[formatChangeAmount(row),row.change_pct>=0?'positive':'negative'],[pct(row.change_pct),row.change_pct>=0?'positive':'negative'],[row.golden,'sigbull'],[row.positive,'sigbull'],[row.negative,'sigbear'],[row.death,'sigbear'],[row.spike_dates?.at(-1)||'', 'volhot']];
+            const fields = [[stockPrice(row.close),''],[formatChangeAmount(row),row.change_pct>=0?'positive':'negative'],[pct(row.change_pct),row.change_pct>=0?'positive':'negative'],[row.golden,'sigbull'],[row.positive,'sigbull'],[row.negative,'sigbear'],[row.death,'sigbear'],[row.spike_dates?.at(-1)||'', 'volhot']];
             for (const [value, cls] of fields) { const cell=tr.insertCell(); cell.textContent=value||''; if(value) cell.className=cls; if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)){cell.textContent=value.slice(5).replace('-','/');cell.classList.add('scan-date');cell.title=value;} }
           } else {
             const cell=tr.insertCell(); cell.colSpan=8; cell.className='muted'; cell.textContent=missing.get(holding)?.reason||'等待掃描行情';
