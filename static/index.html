@@ -159,6 +159,7 @@
             <thead><tr>
               <th><button data-sort="symbol" title="股票代碼">代號</button></th>
               <th><button data-sort="close" title="收盤價">$</button></th>
+              <th><button data-sort="change_amount" title="漲跌金額（美元）">漲跌$</button></th>
               <th><button data-sort="change_pct" title="漲跌幅">%</button></th>
               <th><button data-sort="golden" title="近 3 個交易日內的黃金交叉日期，無訊號留白">金叉</button></th>
               <th><button data-sort="positive" title="近 3 個交易日內的 MACD 負轉正日期，無訊號留白">轉正</button></th>
@@ -178,7 +179,7 @@
       <section class="panel ticker-lookup-panel" aria-labelledby="tickerLookupTitle"><div class="panelhead"><h2 id="tickerLookupTitle">查詢個股</h2><span class="sub">輸入美股代號，開啟價格、圖表與訊號</span></div><form id="tickerLookup" class="ticker-lookup" role="search"><div class="field"><label for="tickerLookupSymbol">股票代號</label><input id="tickerLookupSymbol" type="text" maxlength="20" placeholder="例如 AAPL" autocomplete="off" autocapitalize="characters" required></div><button type="submit">查詢詳細資料</button></form><p id="tickerLookupStatus" class="ticker-lookup-status" role="status" aria-live="polite"></p></section>
       <section class="panel" id="my-portfolio"><div class="panelhead"><div><h2 id="portfolioHeading">我的持股</h2><span class="sub" id="holdingCount">0 檔</span></div><span class="sub">資料庫保存 · 依此瀏覽器區分</span></div>
         <form id="personalHoldingForm" class="personal-form" autocomplete="off"><label class="sub" for="personalSymbol">新增股票代號</label><input id="personalSymbol" type="text" maxlength="20" placeholder="例如 AAPL" autocapitalize="characters" required><button type="submit">新增</button></form>
-        <div id="formError" class="error"></div><div class="tablewrap"><table class="scan-table" aria-label="我的持股訊號"><thead><tr><th>代號</th><th>$</th><th>%</th><th>金叉</th><th>轉正</th><th>轉負</th><th>死叉</th><th>爆量</th></tr></thead><tbody id="myHoldings"><tr><td colspan="8" class="empty">輸入代號即可新增持股</td></tr></tbody></table></div>
+        <div id="formError" class="error"></div><div class="tablewrap"><table class="scan-table" aria-label="我的持股訊號"><thead><tr><th>代號</th><th>$</th><th>漲跌$</th><th>%</th><th>金叉</th><th>轉正</th><th>轉負</th><th>死叉</th><th>爆量</th></tr></thead><tbody id="myHoldings"><tr><td colspan="9" class="empty">輸入代號即可新增持股</td></tr></tbody></table></div>
       </section>
       <section class="panel"><div class="panelhead"><div><h2>MACD 歷史圖</h2><span class="sub">日線最近 120 根</span></div><div class="charttop"><label class="sub" for="chartSymbol">代號</label><select id="chartSymbol" aria-label="選擇圖表股票"><option value="">目前無可選股票</option></select></div></div><div id="chartStats" class="chartstats"></div><div class="chartbox"><canvas id="macdChart" aria-label="MACD 線、訊號線與柱狀圖"></canvas></div><div class="chartlegend"><span class="key"><i class="swatch"></i>MACD 黑線</span><span class="key"><i class="swatch signal"></i>訊號線</span><span class="key"><i class="swatch hist"></i>柱狀圖（差值 ×10）</span><span class="key"><i class="swatch cross"></i>訊號線交叉</span><span class="key"><i class="swatch zero"></i>零軸穿越</span></div><div class="chartnote">柱狀圖 = MACD − 訊號線，圖中柱高以 10:1 放大；零軸以上為綠色、以下為紅色。金色圓點是黑線與訊號線交叉，青色菱形是 MACD 黑線穿越零軸。MACD 計算為 EMA(12) − EMA(26)，訊號線為其 EMA(9)。</div></section>
       <section class="panel"><div class="panelhead"><h2>訊號紀錄</h2><span id="signalAsOf" class="sub">我的持股</span></div><div class="personal-signals"><div class="personal-signal-group"><strong>金叉</strong><div id="signalGolden" class="signal-chips"></div></div><div class="personal-signal-group"><strong>爆量＋金叉</strong><div id="signalSpikeGolden" class="signal-chips"></div></div><div class="personal-signal-group"><strong>爆量＋負轉正</strong><div id="signalSpikePositive" class="signal-chips"></div></div></div></section>
@@ -244,7 +245,7 @@
       }
       const spikeDate = row.spike_dates?.at(-1) || '';
       const fields = [
-        [money(row.close), ''], [pct(row.change_pct), row.change_pct >= 0 ? 'positive' : 'negative'],
+        [money(row.close), ''], [formatChangeAmount(row), row.change_pct >= 0 ? 'positive' : 'negative'], [pct(row.change_pct), row.change_pct >= 0 ? 'positive' : 'negative'],
         [row.golden, 'sigbull'], [row.positive, 'sigbull'], [row.negative, 'sigbear'], [row.death, 'sigbear'],
         [spikeDate, spikeDate ? 'volhot' : '']
       ];
@@ -279,7 +280,10 @@
     }
 
     const DATE_SORT_KEYS = new Set(['golden','positive','negative','death','spike_date']);
+    function changeAmount(row) { const amount=Number(row.change); if(Number.isFinite(amount))return amount; const close=Number(row.close),rate=Number(row.change_pct); return Number.isFinite(close)&&Number.isFinite(rate)?(rate===-100?-close:close*rate/(100+rate)):0; }
+    function formatChangeAmount(row) { const amount=changeAmount(row); return `${amount>0?'+':''}${new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(amount)}`; }
     function rowSortValue(row, key) {
+      if (key === 'change_amount') return changeAmount(row);
       if (key === 'spike_date') {
         const dates = row.spike_dates || [];
         return dates.at(-1) || '';
@@ -756,7 +760,7 @@
         $('#status').textContent = `持股清單已載入 · ${holdings.length} 檔`;
         if (!holdings.length) {
           personalSnapshot = null;
-          body.innerHTML = '<tr><td colspan="8" class="empty">輸入代號即可新增持股</td></tr>';
+          body.innerHTML = '<tr><td colspan="9" class="empty">輸入代號即可新增持股</td></tr>';
           select.innerHTML = '<option value="">尚未新增持股</option>';
           $('#formError').textContent='';
           await loadChart('');
@@ -772,7 +776,7 @@
             const tr = document.createElement('tr');
             const symbolCell = tr.insertCell(); symbolCell.className='my-symbol';
             const ticker = document.createElement('button'); ticker.type='button'; ticker.className='tickerlink'; ticker.dataset.detail=symbol; ticker.textContent=symbol; symbolCell.append(ticker);
-            const cell = tr.insertCell(); cell.colSpan=7; cell.className='muted'; cell.textContent=message;
+            const cell = tr.insertCell(); cell.colSpan=8; cell.className='muted'; cell.textContent=message;
             return tr;
           });
           body.replaceChildren(...rows);
@@ -792,15 +796,15 @@
           const remove = document.createElement('button'); remove.type='button'; remove.className='my-delete'; remove.dataset.delete=holding; remove.setAttribute('aria-label',`刪除 ${holding}`); remove.textContent='×'; symbolCell.append(remove);
           const row = rows.get(holding);
           if (row) {
-            const fields = [[money(row.close),''],[pct(row.change_pct),row.change_pct>=0?'positive':'negative'],[row.golden,'sigbull'],[row.positive,'sigbull'],[row.negative,'sigbear'],[row.death,'sigbear'],[row.spike_dates?.at(-1)||'', 'volhot']];
+            const fields = [[money(row.close),''],[formatChangeAmount(row),row.change_pct>=0?'positive':'negative'],[pct(row.change_pct),row.change_pct>=0?'positive':'negative'],[row.golden,'sigbull'],[row.positive,'sigbull'],[row.negative,'sigbear'],[row.death,'sigbear'],[row.spike_dates?.at(-1)||'', 'volhot']];
             for (const [value, cls] of fields) { const cell=tr.insertCell(); cell.textContent=value||''; if(value) cell.className=cls; if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)){cell.textContent=value.slice(5).replace('-','/');cell.classList.add('scan-date');cell.title=value;} }
           } else {
-            const cell=tr.insertCell(); cell.colSpan=7; cell.className='muted'; cell.textContent=missing.get(holding)?.reason||'等待掃描行情';
+            const cell=tr.insertCell(); cell.colSpan=8; cell.className='muted'; cell.textContent=missing.get(holding)?.reason||'等待掃描行情';
           }
           rendered.push(tr);
         }
         body.replaceChildren(...rendered);
-        if (!rendered.length) body.innerHTML='<tr><td colspan="8" class="empty">尚未新增持股</td></tr>';
+        if (!rendered.length) body.innerHTML='<tr><td colspan="9" class="empty">尚未新增持股</td></tr>';
         $('#status').textContent = `持股訊號已更新 · ${holdings.length} 檔`;
         if (selectedSymbol) void loadChart(selectedSymbol);
         $('#formError').textContent = (data.missing||[]).map(item=>`${item.symbol}：${item.reason}`).join('；');
@@ -815,7 +819,7 @@
         $('#holdingCount').textContent = `${holdings.length} 檔`;
         $('#formError').textContent=error.message;
         $('#status').textContent=`無法載入持股：${error.message}`;
-        if(holdings.length){body.replaceChildren(...holdings.map(symbol=>{const tr=document.createElement('tr');const cell=tr.insertCell();cell.colSpan=8;cell.className='empty';cell.textContent=`${symbol}：${error.message}`;return tr;}));}
+        if(holdings.length){body.replaceChildren(...holdings.map(symbol=>{const tr=document.createElement('tr');const cell=tr.insertCell();cell.colSpan=9;cell.className='empty';cell.textContent=`${symbol}：${error.message}`;return tr;}));}
       }
     }
     async function renderAlerts(){
@@ -862,7 +866,7 @@
         form.reset(); $('#formError').textContent=''; toast('持股已新增');
         $('#holdingCount').textContent=`${watchlistSymbols.length} 檔`;
         $('#chartSymbol').innerHTML=watchlistSymbols.map(item=>`<option value="${item}">${item}</option>`).join('');
-        const tr=$('#myHoldings').insertRow();const symbolCell=tr.insertCell();symbolCell.className='my-symbol';const ticker=document.createElement('button');ticker.type='button';ticker.className='tickerlink';ticker.dataset.detail=symbol;ticker.textContent=symbol;symbolCell.append(ticker);const cell=tr.insertCell();cell.colSpan=7;cell.className='muted';cell.textContent='持股已保存，正在讀取訊號…';
+        const tr=$('#myHoldings').insertRow();const symbolCell=tr.insertCell();symbolCell.className='my-symbol';const ticker=document.createElement('button');ticker.type='button';ticker.className='tickerlink';ticker.dataset.detail=symbol;ticker.textContent=symbol;symbolCell.append(ticker);const cell=tr.insertCell();cell.colSpan=8;cell.className='muted';cell.textContent='持股已保存，正在讀取訊號…';
         $('#status').textContent=`持股已新增 · ${watchlistSymbols.length} 檔`;
         void renderMyPortfolio().then(async()=>{await renderAlerts();if($('#marketGroup').value==='my')void loadMarketSnapshot();});
       } catch(error) { $('#formError').textContent=error.message; }
