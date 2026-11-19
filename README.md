@@ -1,4 +1,4 @@
-# Denny888
+# Denny777
 
 此 repo 收錄 Flask/PWA 美股掃描器，介面包含個人持股、MACD 歷史圖、個股詳情及市場訊號掃描。
 
@@ -39,38 +39,34 @@ python -m flask --app app run --host 127.0.0.1 --port 5002
 
 ## GitHub 市場行情快照
 
-`data/market_snapshot.sqlite` 是從本機 `portfolio.db` 匯出的市場資料快照，包含掃描結果、分類名單、掃描紀錄及日線，不包含 `holdings`、`user_holdings` 或 `alerts` 個人資料表。更新快照時執行 `python scripts/export_market_snapshot.py`，再提交此檔案。這是程式庫中的靜態快照；正式 Raspberry Pi 服務仍使用 `~/.local/share/denny888/data/portfolio.db`，兩者不會因推送程式碼而自動同步。
+`data/market_snapshot.sqlite` 是從本機 `portfolio.db` 匯出的市場資料快照，包含掃描結果、分類名單、掃描紀錄及日線，不包含 `holdings`、`user_holdings` 或 `alerts` 個人資料表。更新快照時執行 `python scripts/export_market_snapshot.py`，再提交此檔案。這是程式庫中的靜態快照；正式 Raspberry Pi 服務仍使用 `~/.local/share/denny777/data/portfolio.db`，兩者不會因推送程式碼而自動同步。
 
 ## ropihung 部署
 
-正式服務使用 Gunicorn。Cloudflare Tunnel 連到 `http://127.0.0.1:5001`。市場掃描可公開瀏覽；個人持股清單儲存在訪客的瀏覽器。
+正式服務使用 Gunicorn。Cloudflare Tunnel 連到 `http://127.0.0.1:5002`。市場掃描可公開瀏覽。本站將持股代號儲存在 Denny777 的 SQLite 資料庫，以瀏覽器的匿名識別碼區分清單。
 
-點首頁的「管理持股」會開啟彈出視窗。任何人都能免登入新增、編輯和刪除共用持股，關閉視窗後可繼續查看原先的掃描篩選。[直接開啟管理持股](https://denny888.usdollar.win/manage/)
+首頁的「我的持股」可新增或刪除這個瀏覽器的追蹤代號。[開啟 Denny777](https://denny777.usdollar.win/)
 
-在具備 user systemd、linger、Bubblewrap、Git、curl 及 Python 3.10+（含 venv）的 Linux 主機上，將此 repo 唯讀 deploy key 的私鑰存入 `~/.config/denny888/deploy_key`，將該目錄及私鑰的權限分別設為 `0700`、`0600`。部署程式使用嚴格主機驗證，請將已核對的 GitHub SSH 主機公鑰存入同目錄的 `known_hosts`。[GitHub 官方指紋](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
+在具備 user systemd、linger、Bubblewrap、Git、curl 及 Python 3.10+（含 venv）的 Linux 主機上，將此 repo 唯讀 deploy key 的私鑰存入 `~/.config/denny777/deploy_key`，將該目錄及私鑰的權限分別設為 `0700`、`0600`。部署程式使用嚴格主機驗證，請將已核對的 GitHub SSH 主機公鑰存入同目錄的 `known_hosts`。[GitHub 官方指紋](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
 
 從已審查的程式碼執行一次安裝：
 
 ```sh
 bash deploy/ropihung/install.sh
-systemctl --user status denny888.service denny888-deploy.timer denny888-market-scan.timer
-curl -fsS http://127.0.0.1:5001/healthz
+systemctl --user status denny777.service denny777-deploy.timer denny777-market-scan.timer
+curl -fsS http://127.0.0.1:5002/healthz
 ```
 
-可在 `~/.config/denny888/service.env` 指定 `SHEET_ID`、`SHEET_GID` 或 `DENNY888_PORT`。未設定 Google Sheet 時，仍可在 APP 管理持股。
+可在 `~/.config/denny777/service.env` 指定 `SHEET_ID`、`SHEET_GID` 或 `DENNY777_PORT`。未設定 Google Sheet 時，仍可在 APP 管理持股。
 
-正式站在同一檔案設定 `DENNY888_PUBLIC_SHARED=1`、`DENNY888_PUBLIC_EDITING=1` 與 `DENNY888_PUBLIC_ORIGIN=https://denny888.usdollar.win`。管理區的寫入請求須來自本站。若要恢復指定編輯者模式，請停用 `DENNY888_PUBLIC_EDITING`，為 `/manage` 設定 Cloudflare Access，並設定 `DENNY888_ACCESS_TEAM_URL`、`DENNY888_ACCESS_AUD` 及 `DENNY888_EDITOR_EMAILS`。
+正式網域為 `https://denny777.usdollar.win`。Pi 以公開瀏覽模式提供市場掃描，個人持股透過 `/api/my-holdings` 管理。
 
-計時器每兩分鐘檢查 `main`。新版本通過獨立資料庫測試後才會切換，實際服務的 `/healthz` 回傳狀態及完整 commit SHA。啟動失敗會回到前一個可用版本。資料庫存於 `~/.local/share/denny888/data/portfolio.db`，更版前的最近五份快照存於 `backups/`。套件安裝、測試與服務分別在 Bubblewrap 裡執行，GitHub 憑證位於沙箱外。若更新部署腳本或 systemd 單元，請審查後在主機重新執行安裝程式。
+計時器每兩分鐘檢查 `main`。新版本通過獨立資料庫測試後才會切換，實際服務的 `/healthz` 回傳狀態及完整 commit SHA。啟動失敗會回到前一個可用版本。資料庫存於 `~/.local/share/denny777/data/portfolio.db`，更版前的最近五份快照存於 `backups/`。套件安裝、測試與服務分別在 Bubblewrap 裡執行，GitHub 憑證位於沙箱外。若更新部署腳本或 systemd 單元，請審查後在主機重新執行安裝程式。
 
-手動觸發檢查可執行 `systemctl --user start denny888-deploy.service`。在 ropihung 查看最近紀錄可執行 `journalctl _SYSTEMD_USER_UNIT=denny888-deploy.service -n 50 --no-pager`。
+手動觸發檢查可執行 `systemctl --user start denny777-deploy.service`。在 ropihung 查看最近紀錄可執行 `journalctl _SYSTEMD_USER_UNIT=denny777-deploy.service -n 50 --no-pager`。
 
-`denny888-market-scan.timer` 依紐約證交所日曆，交易日收盤後 20 分鐘進行初掃，60 分鐘進行收盤複核；一般為美東 16:20、17:00，13:00 提早收盤時為 13:20、14:00。複核會重新抓取名單行情；若 Yahoo 回傳的歷史資料較短，只有在重疊日期及收盤價吻合時才以快取的舊資料補齊歷史區段。主機恢復後會檢查最近到期的階段。手動檢查可用 `systemctl --user start denny888-market-scan.service`，實際發布結果可查 `/api/market-scan/latest`。選擇特定歷史日期與分類的例子為 `/api/market-scan?as_of=2026-11-18&group=sheet`。
+`denny777-market-scan.timer` 依紐約證交所日曆，交易日收盤後 20 分鐘進行初掃，60 分鐘進行收盤複核；一般為美東 16:20、17:00，13:00 提早收盤時為 13:20、14:00。複核會重新抓取名單行情；若 Yahoo 回傳的歷史資料較短，只有在重疊日期及收盤價吻合時才以快取的舊資料補齊歷史區段。主機恢復後會檢查最近到期的階段。手動檢查可用 `systemctl --user start denny777-market-scan.service`，實際發布結果可查 `/api/market-scan/latest`。選擇特定歷史日期與分類的例子為 `/api/market-scan?as_of=2026-11-18&group=sheet`。
 
 持股匯入表的設定和正式 SQLite 資料庫存放在 Pi 上。行情與訊號僅供資訊參考。
 
-## Cloudflare Workers 部署
-
-Cloudflare 版本使用 Python Workers + D1，行情由 Yahoo Finance chart API 提供；持股 API 與整個網站應由 Cloudflare Access 保護。D1 資料庫名稱為 `denny123`，資料庫 ID 已填入 `wrangler.jsonc`。Google Sheet ID 與分頁 GID 應以 Worker 私密變數 `SHEET_ID` / `SHEET_GID` 設定；勿將 Google Sheet ID 或 `.env` 提交到 Git。
-
-`main` 分支已連結 Cloudflare Workers Builds。部署環境需使用 `uv run pywrangler deploy` 以打包 Python Worker，D1 綁定與 migration 設定見 `wrangler.jsonc` 與 `migrations/`。Python Worker 使用 Cloudflare 支援的 Worker runtime，與本機 Flask/SQLite 執行環境分開。
+公開網域透過 Cloudflare Tunnel 連到 Pi 上的 Gunicorn 與 SQLite。本機的 Worker / D1 設定來自原始專案，Denny777 正式站使用上方的 Pi 部署流程。

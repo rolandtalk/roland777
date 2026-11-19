@@ -3,10 +3,10 @@ set -euo pipefail
 
 mode=${1:?mode required}
 release=$(realpath -e -- "${2:?release required}")
-store="$HOME/.local/share/denny888"
+store="$HOME/.local/share/denny777"
 venv_id=$(<"$release/.deploy-venv")
 [[ "$venv_id" =~ ^[a-f0-9]{64}$ ]]
-port=${DENNY888_PORT:-5001}
+port=${DENNY777_PORT:-5002}
 [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535)) || exit 2
 
 # The private SSH key, sibling processes, user bus, agent sockets and host home
@@ -49,6 +49,9 @@ with app.test_client() as client:
         raise RuntimeError("candidate health check failed")
     if client.get("/").status_code != 200 or client.get("/api/holdings").get_json() != []:
         raise RuntimeError("candidate portfolio smoke test failed")
+    test_browser = {"X-Watchlist-ID": "3339ffd7-499e-4709-9e3e-74528939a0cb"}
+    if client.get("/api/my-holdings", headers=test_browser).get_json() != []:
+        raise RuntimeError("candidate personal watchlist smoke test failed")
 if Path("scheduled_market_scan.py").is_file():
     from market_scan_store import needs_scheduled_scan, run_scan
     from scheduled_market_scan import latest_due_session
@@ -74,11 +77,11 @@ with open("/tmp/snapshot.db", "rb") as snapshot:
     serve)
         box+=(--bind "$store/data" /data --setenv DENNY888_DB_PATH /data/portfolio.db
               --setenv DENNY888_PUBLIC_SHARED 1
-              --setenv DENNY888_PUBLIC_EDITING "${DENNY888_PUBLIC_EDITING:-0}"
-              --setenv DENNY888_ACCESS_TEAM_URL "${DENNY888_ACCESS_TEAM_URL:-}"
-              --setenv DENNY888_ACCESS_AUD "${DENNY888_ACCESS_AUD:-}"
-              --setenv DENNY888_EDITOR_EMAILS "${DENNY888_EDITOR_EMAILS:-}"
-              --setenv DENNY888_PUBLIC_ORIGIN "${DENNY888_PUBLIC_ORIGIN:-}"
+              --setenv DENNY888_PUBLIC_EDITING "${DENNY777_PUBLIC_EDITING:-0}"
+              --setenv DENNY888_ACCESS_TEAM_URL "${DENNY777_ACCESS_TEAM_URL:-}"
+              --setenv DENNY888_ACCESS_AUD "${DENNY777_ACCESS_AUD:-}"
+              --setenv DENNY888_EDITOR_EMAILS "${DENNY777_EDITOR_EMAILS:-}"
+              --setenv DENNY888_PUBLIC_ORIGIN "${DENNY777_PUBLIC_ORIGIN:-}"
               --setenv XDG_CACHE_HOME /data/cache --setenv SHEET_ID "${SHEET_ID:-}" --setenv SHEET_GID "${SHEET_GID:-0}")
         exec "${box[@]}" /bin/sh -ec '
             /venv/bin/python -c "

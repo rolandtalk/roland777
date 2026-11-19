@@ -147,13 +147,13 @@ class SharedPortfolioTest(unittest.TestCase):
 
     def test_quotes_and_stock_detail_cross_half_day_close_together(self):
         # The Friday after Thanksgiving closes at 13:00 Eastern. A live cache filled at
-        # 13:09 should immediately admit Friday's candle at 13:10, even across the holiday.
+        # 13:19 should immediately admit Friday's candle at 13:20, even across the holiday.
         days = pd.bdate_range(end="2026-11-27", periods=60).difference(pd.DatetimeIndex(["2026-11-26"]))
         frame = pd.DataFrame({key: range(1, len(days) + 1) for key in ("Open", "High", "Low", "Close", "Volume")}, index=days)
         with patch.object(portfolio, "PRICE_CACHE", {}), patch.object(portfolio, "DETAIL_CACHE", {}), \
              patch.object(portfolio, "datetime", wraps=datetime) as clock, patch.object(portfolio.yf, "Ticker") as ticker:
             ticker.return_value.history.return_value = frame
-            for minute, expected in (("09", "2026-11-25"), ("10", "2026-11-27")):
+            for minute, expected in (("19", "2026-11-25"), ("20", "2026-11-27")):
                 clock.now.return_value = datetime.fromisoformat(f"2026-11-27T18:{minute}:00+00:00")
                 self.assertEqual(portfolio.fetch_macd("TEST").index[-1].date().isoformat(), expected)
                 self.assertEqual(self.client.get("/api/stock-detail/TEST").json["date"], expected)

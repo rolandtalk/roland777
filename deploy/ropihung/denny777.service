@@ -1,0 +1,15 @@
+[Unit]
+Description=Denny777 portfolio application
+After=network.target
+
+[Service]
+Environment=DENNY777_PORT=5002
+EnvironmentFile=-%h/.config/denny777/service.env
+UMask=0077
+ExecStart=%h/.local/libexec/denny777/sandbox.sh serve %h/.local/share/denny777/current
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

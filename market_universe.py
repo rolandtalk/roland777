@@ -16,7 +16,7 @@ SP500_MIRROR = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies
 
 
 def fetch_text(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "Denny888/1.0 (+https://denny888.usdollar.win)"})
+    request = urllib.request.Request(url, headers={"User-Agent": "Denny777/1.0 (+https://denny777.usdollar.win)"})
     with urllib.request.urlopen(request, timeout=25) as response:
         return response.read().decode("utf-8-sig")
 

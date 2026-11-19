@@ -2,11 +2,11 @@
 set -euo pipefail
 umask 077
 cd /
-store="$HOME/.local/share/denny888"
-config="$HOME/.config/denny888"
-box="$HOME/.local/libexec/denny888/sandbox.sh"
+store="$HOME/.local/share/denny777"
+config="$HOME/.config/denny777"
+box="$HOME/.local/libexec/denny777/sandbox.sh"
 repo="$store/repo.git"
-port=${DENNY888_PORT:-5001}
+port=${DENNY777_PORT:-5002}
 [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535)) || exit 2
 exec 9>"$store/deploy.lock"
 flock -n 9 || exit 0
@@ -14,7 +14,7 @@ flock -n 9 || exit 0
 if [[ ! -d "$repo" ]]; then git init --quiet --bare "$repo"; fi
 export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$config/known_hosts' -i '$config/deploy_key'"
-git --git-dir="$repo" fetch --quiet --no-tags git@github.com:dennyroland/denny888.git +refs/heads/main:refs/remotes/origin/main
+git --git-dir="$repo" fetch --quiet --no-tags git@github.com:dennyroland/Denny777.git +refs/heads/main:refs/remotes/origin/main
 sha=$(git --git-dir="$repo" rev-parse 'refs/remotes/origin/main^{commit}')
 [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
 release="$store/releases/$sha"
@@ -78,13 +78,13 @@ fi
 
 if [[ -d "$active" && "$active" != "$release" ]]; then link_to "$active" previous; fi
 link_to "$release" current
-if systemctl --user restart denny888.service && await_health "$sha"; then
-    echo "Serving dennyroland/denny888@$sha"
+if systemctl --user restart denny777.service && await_health "$sha"; then
+    echo "Serving dennyroland/Denny777@$sha"
 else
     previous=$(readlink -f "$store/previous" || true)
     if [[ -d "$previous" && "$previous" != "$release" ]]; then
         link_to "$previous" current
-        systemctl --user restart denny888.service
+        systemctl --user restart denny777.service
         await_health "$(basename "$previous")"
         echo "Restored previous release $(basename "$previous")" >&2
     fi

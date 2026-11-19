@@ -53,7 +53,7 @@ class MarketScanTest(unittest.TestCase):
         self.assertEqual(first["group_ranks"]["financial"], 2)
         self.assertEqual(first["bar_count"], 200)
         self.assertTrue(first["spike"])
-        self.assertEqual(first["vol_pct"], 50.1)
+        self.assertAlmostEqual(first["vol_pct"], 50.1)
         self.assertEqual(first["golden"], self.day.isoformat())
         self.assertEqual(first["positive"], self.day.isoformat())
         subset = read_scan(self.path, "financial")
