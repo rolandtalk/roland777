@@ -195,6 +195,9 @@
       if (event.target === remarkDialog) remarkDialog.close();
     });
     const $=s=>document.querySelector(s), money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n), pct=n=>(n>=0?'+':'')+n.toFixed(2)+'%';let chartData=[],personalSnapshot=null;
+    const marketGroupStorageKey='denny777-market-group';
+    const savedMarketGroup=localStorage.getItem(marketGroupStorageKey);
+    if(savedMarketGroup&&[...$('#marketGroup').options].some(option=>option.value===savedMarketGroup))$('#marketGroup').value=savedMarketGroup;
     const WATCHLIST_KEY='denny777Watchlist', WATCHLIST_ID_KEY='denny777BrowserId';
     let watchlistSymbols=[];
     function localWatchlist(){return [...watchlistSymbols]}
@@ -447,6 +450,7 @@
       drawMarketRows();
     });
     $('#marketGroup').addEventListener('change', () => {
+      localStorage.setItem(marketGroupStorageKey,$('#marketGroup').value);
       $('#scanMissing').open = false;
       loadMarketSnapshot();
     });
