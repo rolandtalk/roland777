@@ -1,6 +1,6 @@
-# Denny777
+# 美股雷達站
 
-此 repo 收錄 Flask/PWA 美股掃描器，介面包含個人持股、MACD 歷史圖、個股詳情及市場訊號掃描。
+此 repo 收錄 Flask/PWA 美股掃描器「美股雷達站」，介面包含個人持股、MACD 歷史圖、個股詳情及市場訊號掃描。
 
 ## Windows 本機啟動
 
@@ -43,9 +43,9 @@ python -m flask --app app run --host 127.0.0.1 --port 5002
 
 ## ropihung 部署
 
-正式服務使用 Gunicorn。Cloudflare Tunnel 連到 `http://127.0.0.1:5002`。市場掃描可公開瀏覽。本站將持股代號儲存在 Denny777 的 SQLite 資料庫，以瀏覽器的匿名識別碼區分清單。
+正式服務使用 Gunicorn。Cloudflare Tunnel 連到 `http://127.0.0.1:5002`。市場掃描可公開瀏覽。本站將持股代號儲存在 SQLite 資料庫，以瀏覽器的匿名識別碼區分清單。
 
-首頁的「我的持股」可新增或刪除這個瀏覽器的追蹤代號。[開啟 Denny777](https://denny777.usdollar.win/)
+首頁的「我的持股」可新增或刪除這個瀏覽器的追蹤代號。[開啟美股雷達站](https://denny777.usdollar.win/)
 
 在具備 user systemd、linger、Bubblewrap、Git、curl 及 Python 3.10+（含 venv）的 Linux 主機上，將此 repo 唯讀 deploy key 的私鑰存入 `~/.config/denny777/deploy_key`，將該目錄及私鑰的權限分別設為 `0700`、`0600`。部署程式使用嚴格主機驗證，請將已核對的 GitHub SSH 主機公鑰存入同目錄的 `known_hosts`。[GitHub 官方指紋](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
 
@@ -69,4 +69,4 @@ curl -fsS http://127.0.0.1:5002/healthz
 
 持股匯入表的設定和正式 SQLite 資料庫存放在 Pi 上。行情與訊號僅供資訊參考。
 
-公開網域透過 Cloudflare Tunnel 連到 Pi 上的 Gunicorn 與 SQLite。本機的 Worker / D1 設定來自原始專案，Denny777 正式站使用上方的 Pi 部署流程。
+公開網域透過 Cloudflare Tunnel 連到 Pi 上的 Gunicorn 與 SQLite。本機的 Worker / D1 設定來自原始專案，美股雷達站正式站使用上方的 Pi 部署流程。

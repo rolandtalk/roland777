@@ -1,4 +1,4 @@
-const CACHE = 'macd-pwa-v8';
+const CACHE = 'macd-pwa-v9';
 const ASSETS = new Map([
   ['/manifest.webmanifest', 'application/manifest+json'],
   ['/icon.svg', 'image/svg+xml'],
