@@ -217,7 +217,8 @@
     const FILTERS = [
       ['all','全部'], ['spike','爆大量'], ['positive','負→正'], ['golden','金叉'],
       ['negative','正→負'], ['death','死叉'], ['spike_golden','爆量＋金叉'],
-      ['spike_positive','爆量＋負轉正'], ['spike_death','爆量＋死叉'], ['spike_negative','爆量＋正轉負']
+      ['spike_positive','爆量＋負轉正'], ['spike_death','爆量＋死叉'], ['spike_negative','爆量＋正轉負'],
+      ['golden_positive','金叉+負轉正'], ['death_negative','死叉+正轉負']
     ];
     let snapshot = null, marketFilter = 'all', marketSort = 'avg_dollar_volume', marketDesc = true;
     let snapshotRequest = 0, snapshotController = null, snapshotSupported = true;
@@ -230,6 +231,8 @@
     function matchesFilter(row, key) {
       if (key === 'all') return true;
       if (key === 'spike') return row.spike;
+      if (key === 'golden_positive') return Boolean(row.golden && row.positive);
+      if (key === 'death_negative') return Boolean(row.death && row.negative);
       if (key.startsWith('spike_')) {
         const signalDate = row[key.slice(6)];
         return row.spike && (row.spike_dates || [row.date]).includes(signalDate);
