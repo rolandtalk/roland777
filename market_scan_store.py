@@ -29,11 +29,17 @@ class ScanUnavailable(RuntimeError):
     """A scheduled run could not publish a usable market snapshot."""
 
 
-def _keep_latest_zero_axis_event(events):
-    positive, negative = events.get("positive", ""), events.get("negative", "")
-    if positive and negative:
-        older_kind = "negative" if positive > negative else "positive"
+def _keep_latest_opposed_signal(events, first_kind, second_kind):
+    first_date, second_date = events.get(first_kind, ""), events.get(second_kind, "")
+    if first_date and second_date:
+        older_kind = second_kind if first_date > second_date else first_kind
         events[older_kind] = ""
+    return events
+
+
+def _normalize_recent_signals(events):
+    _keep_latest_opposed_signal(events, "positive", "negative")
+    _keep_latest_opposed_signal(events, "golden", "death")
     return events
 
 
@@ -295,7 +301,7 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
         recent = condition.tail(EVENT_WINDOW)
         days = recent.index[recent]
         events[kind] = days[-1].date().isoformat() if len(days) else ""
-    _keep_latest_zero_axis_event(events)
+    _normalize_recent_signals(events)
     # Compare the highest-volume day in the latest five sessions with the prior 60-session average.
     baseline_volume = (float(volume.iloc[-required_volume_bars:-VOLUME_WINDOW].mean())
                        if len(volume) >= required_volume_bars else 0.0)
@@ -483,9 +489,9 @@ def read_scan(db_path, group="all", as_of=None):
     if not saved:
         return dict(status="pending", error="此交易日尚無已發布的掃描結果。", rows=[], latest_attempt=latest_attempt)
     groups, results, missing_reasons = (json.loads(saved[k]) for k in ("members", "results", "missing"))
-    # Normalize old snapshots so both zero-axis directions cannot be selected.
+    # Normalize persisted rows so opposite directions cannot be selected together.
     for row in results.values():
-        _keep_latest_zero_axis_event(row)
+        _normalize_recent_signals(row)
     # These two rosters are editable in Google Sheets and are stored separately
     # so a newly imported list is visible before the next full market scan.
     for key, roster in persisted_lists.items():
