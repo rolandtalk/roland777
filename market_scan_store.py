@@ -287,6 +287,9 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
         recent = condition.tail(EVENT_WINDOW)
         days = recent.index[recent]
         events[kind] = days[-1].date().isoformat() if len(days) else ""
+    if events["positive"] and events["negative"]:
+        older_kind = "negative" if events["positive"] > events["negative"] else "positive"
+        events[older_kind] = ""
     # Compare the highest-volume day in the latest five sessions with the prior 60-session average.
     baseline_volume = (float(volume.iloc[-required_volume_bars:-VOLUME_WINDOW].mean())
                        if len(volume) >= required_volume_bars else 0.0)
