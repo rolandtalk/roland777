@@ -19,6 +19,7 @@ GROUP_LABELS = {
 }
 PRICE_WINDOW = 200
 EVENT_WINDOW = 3
+MACD_CROSS_WINDOW = 120
 VOLUME_WINDOW = 5
 VOLUME_BASELINE_WINDOW = 60
 MINIMUM_PRICE_BARS = 35
@@ -185,6 +186,54 @@ def _extend_confirmed_history(db_path, symbol, fresh, published_count):
     return pd.concat([prefix, fresh]).tail(PRICE_WINDOW)
 
 
+def qualifying_macd_crosses(macd, signal):
+    """Return effective signal-line crosses confirmed after the latest MACD extreme in each zero-axis phase."""
+    result = {"golden": [], "death": []}
+    if len(macd) != len(signal) or len(macd) < 2:
+        return result
+
+    side = -1 if float(macd.iloc[0]) <= 0 else 1
+    extreme_index = 0
+    extreme_value = float(macd.iloc[0])
+    candidate = None
+
+    def finish():
+        if candidate is not None:
+            result["golden" if side < 0 else "death"].append(candidate)
+
+    for index in range(1, len(macd)):
+        current_macd = float(macd.iloc[index])
+        current_signal = float(signal.iloc[index])
+        current_side = -1 if current_macd <= 0 else 1
+        if current_side != side:
+            finish()
+            side = current_side
+            extreme_index = index
+            extreme_value = current_macd
+            candidate = None
+            continue
+
+        makes_new_extreme = current_macd < extreme_value if side < 0 else current_macd > extreme_value
+        if makes_new_extreme:
+            extreme_index = index
+            extreme_value = current_macd
+            candidate = None
+
+        if index <= extreme_index:
+            continue
+        previous_macd = float(macd.iloc[index - 1])
+        previous_signal = float(signal.iloc[index - 1])
+        crossed_up = previous_macd <= previous_signal and current_macd > current_signal
+        crossed_down = previous_macd >= previous_signal and current_macd < current_signal
+        if side < 0 and crossed_up:
+            candidate = index
+        elif side > 0 and crossed_down:
+            candidate = index
+
+    finish()
+    return result
+
+
 def _cached_history_count(db_path, symbol, session):
     if not db_path or not Path(db_path).is_file():
         return 0
@@ -203,7 +252,7 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
     dates = pd.DatetimeIndex(data.index).tz_localize(None).normalize()
     data.index = dates
     data = data[~data.index.duplicated(keep="last")].sort_index().loc[:session.isoformat()]
-    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["Close"]).tail(PRICE_WINDOW)
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["Close"])
     if data.empty:
         raise ValueError("無可用日線")
     if data.index[-1].date() != session:
@@ -221,12 +270,18 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
     macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
     signal = macd.ewm(span=9, adjust=False).mean()
     previous_macd, previous_signal = macd.shift(), signal.shift()
+    cross_window = min(len(macd), MACD_CROSS_WINDOW)
+    cross_offset = len(macd) - cross_window
+    qualifying_crosses = qualifying_macd_crosses(macd.tail(cross_window), signal.tail(cross_window))
     crosses = {
-        "golden": (previous_macd <= previous_signal) & (macd > signal),
-        "death": (previous_macd >= previous_signal) & (macd < signal),
+        "golden": pd.Series(False, index=macd.index),
+        "death": pd.Series(False, index=macd.index),
         "positive": (previous_macd <= 0) & (macd > 0),
         "negative": (previous_macd >= 0) & (macd < 0),
     }
+    for kind, indexes in qualifying_crosses.items():
+        if indexes:
+            crosses[kind].iloc[[cross_offset + index for index in indexes]] = True
     events = {}
     for kind, condition in crosses.items():
         recent = condition.tail(EVENT_WINDOW)
@@ -245,13 +300,14 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
                change_pct=float((close.iloc[-1] / close.iloc[-2] - 1) * 100),
                volume=last_volume, vol_pct=volume_pct, spike=bool(spike_dates), spike_dates=spike_dates,
                avg_dollar_volume=float((close * volume).tail(20).mean()), macd=float(macd.iloc[-1]),
-               signal=float(signal.iloc[-1]), bar_count=len(close), **events)
+               signal=float(signal.iloc[-1]), bar_count=min(len(close), PRICE_WINDOW), **events)
     if len(data) > fresh_count:
         row["stored_history_bars"] = len(data) - fresh_count
     if any(not math.isfinite(value) for value in row.values() if isinstance(value, float)):
         raise ValueError("無法計算有限的行情指標")
     bars = [(symbol, index.date().isoformat(), float(price), float(turnover))
-            for index, price, turnover in data.itertuples() if pd.notna(turnover) and turnover >= 0]
+            for index, price, turnover in data.tail(PRICE_WINDOW).itertuples()
+            if pd.notna(turnover) and turnover >= 0]
     return row, bars
 
 def _download_results(symbols, session, download, *, db_path, published_rows):

@@ -404,7 +404,7 @@ def fetch_macd(symbol):
     frame = yf.Ticker(symbol).history(period="1y", interval="1d", auto_adjust=True)
     if frame.empty or "Close" not in frame:
         raise ValueError("找不到價格資料，請確認代號。")
-    close = frame.loc[:session.isoformat(), "Close"].dropna().tail(market_scan_store.PRICE_WINDOW)
+    close = frame.loc[:session.isoformat(), "Close"].dropna()
     if len(close) < 35:
         raise ValueError("可用的日線資料不足。")
     macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
@@ -450,13 +450,17 @@ def scan():
             signal_date = values.index[-1].date().isoformat()
             price = float(current["close"])
             events = []
+            recent_macd = values["macd"].tail(market_scan_store.MACD_CROSS_WINDOW)
+            recent_signal = values["signal"].tail(market_scan_store.MACD_CROSS_WINDOW)
+            qualified = market_scan_store.qualifying_macd_crosses(recent_macd, recent_signal)
+            latest_cross_index = len(recent_macd) - 1
             if previous.macd <= 0 < current.macd:
                 events.append(("macd_positive", "MACD 線轉正"))
             if previous.macd >= 0 > current.macd:
                 events.append(("macd_negative", "MACD 線轉負"))
-            if previous.macd <= previous.signal and current.macd > current.signal:
+            if latest_cross_index in qualified["golden"]:
                 events.append(("golden_cross", "MACD 黃金交叉"))
-            if previous.macd >= previous.signal and current.macd < current.signal:
+            if latest_cross_index in qualified["death"]:
                 events.append(("death_cross", "MACD 死亡交叉"))
             for kind, label in events:
                 if not read_only:
@@ -532,10 +536,17 @@ def stock_detail(symbol):
         frame = yf.Ticker(symbol).history(period="1y", interval="1d", auto_adjust=True)
         if frame.empty or not {"Open", "High", "Low", "Close", "Volume"}.issubset(frame.columns):
             raise ValueError("找不到完整的日線 OHLCV 資料。")
-        frame = frame.loc[:session.isoformat()].dropna(subset=["Close"]).tail(240)
+        frame = frame.loc[:session.isoformat()].dropna(subset=["Close"]).copy()
         close = frame["Close"]
         macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
         signal = macd.ewm(span=9, adjust=False).mean()
+        qualifying_macd = macd.tail(market_scan_store.MACD_CROSS_WINDOW)
+        qualifying_signal = signal.tail(market_scan_store.MACD_CROSS_WINDOW)
+        qualifying_crosses = market_scan_store.qualifying_macd_crosses(qualifying_macd, qualifying_signal)
+        qualifying_cross_dates = {
+            kind: {qualifying_macd.index[index].date().isoformat() for index in indexes}
+            for kind, indexes in qualifying_crosses.items()
+        }
         for window in (5, 20, 60, 120):
             frame[f"MA{window}"] = close.rolling(window).mean()
         frame = frame.tail(240).copy()
@@ -553,9 +564,9 @@ def stock_detail(symbol):
         events = []
         for i in range(1, len(points)):
             a, b = points[i - 1], points[i]
-            if a["macd"] <= a["signal"] and b["macd"] > b["signal"]:
+            if b["date"] in qualifying_cross_dates["golden"]:
                 events.append({"kind": "golden", "label": "黃金交叉", "date": b["date"]})
-            if a["macd"] >= a["signal"] and b["macd"] < b["signal"]:
+            if b["date"] in qualifying_cross_dates["death"]:
                 events.append({"kind": "death", "label": "死亡交叉", "date": b["date"]})
             if a["macd"] <= 0 < b["macd"]:
                 events.append({"kind": "positive", "label": "MACD 負轉正", "date": b["date"]})
