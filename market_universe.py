@@ -13,6 +13,10 @@ import yfinance as yf
 MARKET_LISTS_CSV = "https://docs.google.com/spreadsheets/d/1miH6Rv7AS0xI8bxM-9X-kHTErM3SuPmx-55xh4-nj28/export?format=csv&gid=0"
 SP500_PAGE = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SP500_MIRROR = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
+NASDAQ_LIST = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
+NON_COMMON_INSTRUMENT = re.compile(
+    r"\b(?:preferred|warrants?|units?|rights?|notes?|debentures?|bonds?|depositary receipts?)\b", re.I
+)
 
 
 def fetch_text(url):
@@ -77,6 +81,31 @@ def sp500_symbols():
         return validate_sp500(row["Symbol"] for row in rows)
 
 
+def nasdaq_symbols(sp500=None):
+    """Return Nasdaq-listed equity symbols, excluding funds, special issues, and S&P 500 members."""
+    text = fetch_text(NASDAQ_LIST)
+    reader = csv.DictReader(io.StringIO(text), delimiter="|")
+    required = {"Symbol", "Security Name", "Test Issue", "ETF"}
+    if not reader.fieldnames or not required.issubset(reader.fieldnames):
+        raise ValueError("Nasdaq Trader 名單格式無法辨識。")
+    excluded = {yahoo_symbol(symbol) for symbol in (sp500 if sp500 is not None else sp500_symbols())}
+    members = []
+    for row in reader:
+        symbol = (row.get("Symbol") or "").strip()
+        name = (row.get("Security Name") or "").strip()
+        if not symbol or row.get("Test Issue") != "N" or row.get("ETF") != "N":
+            continue
+        if NON_COMMON_INSTRUMENT.search(name):
+            continue
+        ticker = yahoo_symbol(symbol)
+        if ticker not in excluded:
+            members.append(ticker)
+    members = list(dict.fromkeys(members))
+    if len(members) < 3000:
+        raise ValueError(f"Nasdaq 股票名單僅取得 {len(members)} 檔，低於預期。")
+    return members
+
+
 def ranked_stocks(field, values, limit):
     matches = [yf.EquityQuery("eq", [field, value]) for value in values]
     classification = matches[0] if len(matches) == 1 else yf.EquityQuery("or", matches)
@@ -90,8 +119,10 @@ def ranked_stocks(field, values, limit):
 
 def load_universe():
     market_lists = fetch_text(MARKET_LISTS_CSV)
+    sp500 = sp500_symbols()
     return {
-        "sp500": sp500_symbols(),
+        "nasdaq": nasdaq_symbols(sp500),
+        "sp500": sp500,
         "healthcare": ranked_stocks("sector", ["Healthcare"], 50),
         "financial": ranked_stocks("sector", ["Financial Services"], 10),
         "telecom": ranked_stocks("industry", ["Telecom Services"], 10),

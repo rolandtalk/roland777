@@ -13,7 +13,7 @@ import yfinance as yf
 
 
 GROUP_LABELS = {
-    "sp500": "S&P 500", "healthcare": "醫療保健", "financial": "金融",
+    "nasdaq": "Nasdaq", "sp500": "S&P 500", "healthcare": "醫療保健", "financial": "金融",
     "telecom": "電信營運商", "consumer": "消費品", "energy": "能源",
     "sheet": "觀察清單", "etf": "ETF清單",
 }
