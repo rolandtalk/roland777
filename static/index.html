@@ -27,6 +27,7 @@
     @media(max-width:420px){.hero{align-items:flex-start}.hero .badge{max-width:100px;white-space:normal;text-align:center}.actions{gap:5px}.button,button{padding:8px 10px}.top h1{font-size:15px}}
     .charttop{display:flex;align-items:center;gap:10px}.charttop select{border:1px solid var(--line);background:#0c1626;color:var(--text);border-radius:9px;padding:7px 10px;font:inherit}.chartstats{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin:2px 0 10px}.chartstats b{font-weight:700}.chartbox{height:230px;position:relative;width:100%;background:#e8edf3;border-radius:9px;overflow:hidden}canvas{display:block;width:100%;height:100%}.chartlegend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:#aab9cf;margin-top:8px}.key{display:inline-flex;align-items:center;gap:6px}.swatch{width:18px;height:3px;background:#080b12;border-radius:3px}.swatch.signal{background:#ff5f70;height:3px}.swatch.hist{height:9px;width:10px;background:linear-gradient(90deg,#dc2626 0 50%,#16a34a 50% 100%);border-radius:2px}.swatch.cross{width:8px;height:8px;background:#ffc66d;border-radius:50%}.chartnote{color:var(--muted);font-size:11px;margin-top:8px}
     .swatch.signal{display:inline-block;padding:0;width:18px;white-space:normal;border-radius:3px}.swatch.zero{width:8px;height:8px;background:#32aaa1;transform:rotate(45deg)}
+    .nasdaq-pagination{display:flex;align-items:center;justify-content:center;gap:14px;padding:12px 0 4px;color:var(--muted);font-size:12px}.nasdaq-pagination[hidden]{display:none}.nasdaq-pagination button{padding:6px 12px}.nasdaq-pagination button:disabled{opacity:.45;cursor:default}
     .scanfilters{display:flex;gap:7px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:thin}.scanfilters button{white-space:nowrap;padding:7px 10px;font-size:12px}.scanfilters button.active{background:#29496c;border-color:#78a9ff;color:#fff}.groupbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.groupbar select{background:#0c1626;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:8px;font:inherit}.scanmeta{color:var(--muted);font-size:11px}.scan-table{min-width:0;width:100%;table-layout:fixed}.scan-table th{padding:7px 3px;text-align:center}.scan-table th:nth-child(1){width:12%}.scan-table th:nth-child(2){width:17.5%}.scan-table th:nth-child(3){width:15%}.scan-table th:nth-child(4),.scan-table th:nth-child(5),.scan-table th:nth-child(6),.scan-table th:nth-child(7){width:10%}.scan-table th:nth-child(8){width:15.5%}.scan-table th button{padding:4px 6px;border:0;background:transparent;font-size:11px;color:inherit}.scan-table td{padding:8px 3px;text-align:center;font-size:11px;white-space:nowrap}.scan-table td.scan-date{font:10px ui-monospace,SFMono-Regular,Menlo,monospace}.scan-table th:first-child,.scan-table td:first-child{position:sticky;left:0;background:#121d30;z-index:1;text-align:left}.sigbull{color:#48d4a0;font-weight:750}.sigbear{color:#ff7183;font-weight:750}.volhot{color:#78a9ff;font-weight:800}.scan-empty{padding:24px;text-align:center;color:var(--muted)}
     @media(max-width:600px){.scan-table{min-width:0;width:100%;table-layout:fixed}.scan-table th{padding:5px 1px}.scan-table th button{padding:4px 0;font-size:8px}.scan-table td{font-size:8px;padding:5px 0}.scan-table td:first-child{padding-left:1px}.scan-table td.scan-date{font-size:7px}.scanfilters button{padding:7px 9px}.groupbar select{font-size:12px}}
     .ticker-lookup{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:9px;max-width:560px}.ticker-lookup button{height:41px;white-space:nowrap}.ticker-lookup-status{min-height:0;margin-top:7px;font-size:12px}
@@ -181,6 +182,7 @@
             <tbody id="marketRows"></tbody>
           </table>
         </div>
+        <nav id="nasdaqPagination" class="nasdaq-pagination" aria-label="Nasdaq 股票分頁" hidden><button id="nasdaqPrev" type="button">上一頁</button><span id="nasdaqPageLabel" aria-live="polite"></span><button id="nasdaqNext" type="button">下一頁</button></nav>
         <p id="scanEmpty" class="scan-empty" role="status">正在讀取已發布的掃描結果…</p>
         <details id="scanMissing" hidden><summary></summary><ul></ul></details>
         <p id="scanNotice" class="scanmeta" role="status" hidden></p>
@@ -221,7 +223,8 @@
       ['spike_positive','爆量＋負轉正'], ['spike_death','爆量＋死叉'], ['spike_negative','爆量＋正轉負'],
       ['golden_positive','金叉+負轉正'], ['death_negative','死叉+正轉負']
     ];
-    let snapshot = null, marketFilter = 'all', marketSort = 'avg_dollar_volume', marketDesc = true;
+    let snapshot = null, marketFilter = 'all', marketSort = 'avg_dollar_volume', marketDesc = true, marketPage = 0;
+    const NASDAQ_PAGE_SIZE = 500;
     let snapshotRequest = 0, snapshotController = null, snapshotSupported = true;
     const marketBody = $('#marketRows'), scanEmpty = $('#scanEmpty'), scanMeta = $('#scanMeta');
     const scanNotice = $('#scanNotice'), scanRetry = $('#scanRetry');
@@ -329,9 +332,20 @@
           ? first - second : String(first).localeCompare(String(second));
         return (marketDesc ? -order : order) || a.symbol.localeCompare(b.symbol);
       });
+      const paginated = group === 'nasdaq' || all;
+      const pageCount = Math.max(1, Math.ceil(rows.length / NASDAQ_PAGE_SIZE));
+      marketPage = Math.min(marketPage, pageCount - 1);
+      const visibleRows = paginated ? rows.slice(marketPage * NASDAQ_PAGE_SIZE, (marketPage + 1) * NASDAQ_PAGE_SIZE) : rows;
+      const pager = $('#nasdaqPagination');
+      pager.hidden = !paginated;
+      if (paginated) {
+        $('#nasdaqPageLabel').textContent = `${group === 'nasdaq' ? 'Nasdaq' : '全部'} · 第 ${marketPage + 1} / ${pageCount} 頁 · ${rows.length.toLocaleString()} 檔`;
+        $('#nasdaqPrev').disabled = marketPage === 0;
+        $('#nasdaqNext').disabled = marketPage >= pageCount - 1;
+      }
       const confirming = snapshot.phase === 'confirmation';
       const pending = new Set(snapshot.confirmation_pending || []);
-      marketBody.replaceChildren(...rows.map(row => marketRow(row, confirming && pending.has(row.symbol))));
+      marketBody.replaceChildren(...visibleRows.map(row => marketRow(row, confirming && pending.has(row.symbol))));
       const targets = coverage?.target_count;
       const meta = [`交易日 ${snapshot.as_of}`, `有行情 ${groupRows.length} / ${targets ?? '—'} 檔`];
       if (confirming) {
@@ -458,6 +472,7 @@
       const key = event.target.closest('[data-filter]')?.dataset.filter;
       if (!key) return;
       marketFilter = key;
+      marketPage = 0;
       for (const button of filterBar.children) {
         const selected = button.dataset.filter === key;
         button.classList.toggle('active', selected);
@@ -468,6 +483,7 @@
       drawMarketRows();
     });
     $('#marketGroup').addEventListener('change', () => {
+      marketPage = 0;
       localStorage.setItem(marketGroupStorageKey,$('#marketGroup').value);
       $('#scanMissing').open = false;
       loadMarketSnapshot();
@@ -477,8 +493,11 @@
       if (!key) return;
       marketDesc = key === marketSort ? !marketDesc : false;
       marketSort = key;
+      marketPage = 0;
       drawMarketRows();
     });
+    $('#nasdaqPrev').addEventListener('click', () => { if (marketPage > 0) { marketPage--; drawMarketRows(); } });
+    $('#nasdaqNext').addEventListener('click', () => { marketPage++; drawMarketRows(); });
     $('#tickerLookup').addEventListener('submit', event => {
       event.preventDefault();
       const symbol = $('#tickerLookupSymbol').value.trim().toUpperCase();
