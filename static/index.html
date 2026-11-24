@@ -166,6 +166,7 @@
           <span id="scanMeta" class="scanmeta" aria-live="polite"></span>
         </div>
         <div id="scanFilters" class="scanfilters" role="group" aria-label="訊號篩選"></div>
+        <nav id="nasdaqPaginationTop" class="nasdaq-pagination" aria-label="股票列表上方分頁" hidden><button id="nasdaqPrevTop" type="button">上一頁</button><span id="nasdaqPageLabelTop" aria-live="polite"></span><button id="nasdaqNextTop" type="button">下一頁</button></nav>
         <div class="tablewrap">
           <table class="scan-table" aria-label="美股訊號掃描結果">
             <thead><tr>
@@ -336,12 +337,18 @@
       const pageCount = Math.max(1, Math.ceil(rows.length / NASDAQ_PAGE_SIZE));
       marketPage = Math.min(marketPage, pageCount - 1);
       const visibleRows = paginated ? rows.slice(marketPage * NASDAQ_PAGE_SIZE, (marketPage + 1) * NASDAQ_PAGE_SIZE) : rows;
-      const pager = $('#nasdaqPagination');
-      pager.hidden = !paginated;
-      if (paginated) {
-        $('#nasdaqPageLabel').textContent = `${group === 'nasdaq' ? 'Nasdaq' : '全部'} · 第 ${marketPage + 1} / ${pageCount} 頁 · ${rows.length.toLocaleString()} 檔`;
-        $('#nasdaqPrev').disabled = marketPage === 0;
-        $('#nasdaqNext').disabled = marketPage >= pageCount - 1;
+      const pagers = [
+        {nav: $('#nasdaqPaginationTop'), label: $('#nasdaqPageLabelTop'), previous: $('#nasdaqPrevTop'), next: $('#nasdaqNextTop')},
+        {nav: $('#nasdaqPagination'), label: $('#nasdaqPageLabel'), previous: $('#nasdaqPrev'), next: $('#nasdaqNext')}
+      ];
+      const pageLabel = `${group === 'nasdaq' ? 'Nasdaq' : '全部'} · 第 ${marketPage + 1} / ${pageCount} 頁 · ${rows.length.toLocaleString()} 檔`;
+      for (const pager of pagers) {
+        pager.nav.hidden = !paginated;
+        if (paginated) {
+          pager.label.textContent = pageLabel;
+          pager.previous.disabled = marketPage === 0;
+          pager.next.disabled = marketPage >= pageCount - 1;
+        }
       }
       const confirming = snapshot.phase === 'confirmation';
       const pending = new Set(snapshot.confirmation_pending || []);
@@ -496,8 +503,12 @@
       marketPage = 0;
       drawMarketRows();
     });
-    $('#nasdaqPrev').addEventListener('click', () => { if (marketPage > 0) { marketPage--; drawMarketRows(); } });
-    $('#nasdaqNext').addEventListener('click', () => { marketPage++; drawMarketRows(); });
+    for (const id of ['nasdaqPrev', 'nasdaqPrevTop']) {
+      $(`#${id}`).addEventListener('click', () => { if (marketPage > 0) { marketPage--; drawMarketRows(); } });
+    }
+    for (const id of ['nasdaqNext', 'nasdaqNextTop']) {
+      $(`#${id}`).addEventListener('click', () => { marketPage++; drawMarketRows(); });
+    }
     $('#tickerLookup').addEventListener('submit', event => {
       event.preventDefault();
       const symbol = $('#tickerLookupSymbol').value.trim().toUpperCase();
