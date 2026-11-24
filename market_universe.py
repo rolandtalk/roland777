@@ -16,6 +16,7 @@ SP500_MIRROR = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies
 DOW_PAGE = "https://en.wikipedia.org/wiki/List_of_Dow_Jones_Industrial_Average_companies"
 NASDAQ_LIST = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
 RUSSELL2000_HOLDINGS = "https://www.ishares.com/us/products/239710/ishares-russell-2000-etf/latest-holdings.csv"
+AI_POWER_SYMBOLS = ["CEG", "VST", "TLN", "NRG", "NEE", "AEP", "SO", "FE", "DUK", "GEV", "BE", "ETN", "PWR", "XLU", "GRID"]
 NON_COMMON_INSTRUMENT = re.compile(
     r"\b(?:preferred|warrants?|units?|rights?|notes?|debentures?|bonds?|depositary receipts?)\b", re.I
 )
@@ -173,7 +174,8 @@ def load_universe():
         "financial": ranked_stocks("sector", ["Financial Services"], 10),
         "telecom": ranked_stocks("industry", ["Telecom Services"], 10),
         "consumer": ranked_stocks("sector", ["Consumer Defensive", "Consumer Cyclical"], 50),
-        "energy": ranked_stocks("sector", ["Energy"], 20),
+        "energy": AI_POWER_SYMBOLS.copy(),
         "sheet": symbols_from_column(market_lists, "美股觀察名單", "觀察清單"),
         "etf": symbols_from_column(market_lists, "美股ETF名單", "ETF清單"),
     }
+
