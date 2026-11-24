@@ -151,8 +151,6 @@
         <div class="groupbar">
           <label class="sub" for="marketGroup">股票區塊</label>
           <select id="marketGroup">
-            <option value="all">全部（合併去重）</option>
-            <option value="nasdaq">Nasdaq（排除 S&amp;P 500）</option>
             <option value="sp500">S&amp;P 500</option>
             <option value="healthcare">醫療保健前 50</option>
             <option value="financial">金融前 10</option>
@@ -162,6 +160,8 @@
             <option value="sheet" selected>觀察清單</option>
             <option value="etf">ETF清單</option>
             <option value="my">我的持股</option>
+            <option value="nasdaq">Nasdaq（排除 S&amp;P 500）</option>
+            <option value="all">全部（合併去重）</option>
           </select>
           <span id="scanMeta" class="scanmeta" aria-live="polite"></span>
         </div>
