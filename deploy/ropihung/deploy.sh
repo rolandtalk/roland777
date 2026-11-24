@@ -76,6 +76,12 @@ if [[ -f "$store/data/portfolio.db" && "$active" != "$release" ]]; then
     snapshot=""
 fi
 
+# Bring the public market tables forward from the release snapshot while
+# preserving holdings, alerts, and per-browser watchlists in the Pi database.
+if [[ -f "$release/data/market_snapshot.sqlite" && -f "$store/data/portfolio.db" ]]; then
+    "$box" sync-market-snapshot "$release"
+fi
+
 if [[ -d "$active" && "$active" != "$release" ]]; then link_to "$active" previous; fi
 link_to "$release" current
 if systemctl --user restart denny777.service && await_health "$sha"; then

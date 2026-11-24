@@ -1,0 +1,81 @@
+"""Sync published market tables without touching Pi user or holdings tables."""
+
+import argparse
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import market_scan_store
+
+MARKET_TABLES = (
+    "daily_market_scans",
+    "market_scan_attempts",
+    "market_scan_confirmations",
+    "market_bars",
+    "market_universe_lists",
+)
+
+
+def summary(db, schema):
+    row = db.execute(
+        f"SELECT session_date,published_at,members,results FROM {schema}.daily_market_scans "
+        "ORDER BY session_date DESC LIMIT 1"
+    ).fetchone()
+    if not row:
+        return None
+    members = json.loads(row["members"])
+    results = json.loads(row["results"])
+    targets = len({symbol for symbols in members.values() for symbol in symbols})
+    return {"session": row["session_date"], "published_at": row["published_at"],
+            "targets": targets, "results": len(results)}
+
+
+def should_import(source, destination):
+    if destination is None or source["session"] > destination["session"]:
+        return True, "source is newer"
+    if source["session"] < destination["session"]:
+        return False, "destination has a newer session"
+    if source["targets"] < destination["targets"] or source["results"] < destination["results"]:
+        return False, "same session but source has less coverage"
+    if source["published_at"] <= destination["published_at"]:
+        return False, "destination is already current"
+    return True, "same session has a newer, broader publication"
+
+
+def sync(source_path, destination_path):
+    source_path = Path(source_path).resolve()
+    destination_path = Path(destination_path).resolve()
+    if not source_path.is_file():
+        raise FileNotFoundError(source_path)
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with sqlite3.connect(destination_path, timeout=60) as db:
+        db.row_factory = sqlite3.Row
+        market_scan_store.init_schema(db)
+        db.execute("ATTACH DATABASE ? AS incoming", (str(source_path),))
+        source = summary(db, "incoming")
+        destination = summary(db, "main")
+        if source is None:
+            return {"imported": False, "reason": "snapshot has no published scans"}
+        import_now, reason = should_import(source, destination)
+        if not import_now:
+            return {"imported": False, "reason": reason, "source": source, "destination": destination}
+
+        db.execute("BEGIN IMMEDIATE")
+        for table in MARKET_TABLES:
+            db.execute(f"DELETE FROM main.{table}")
+            db.execute(f"INSERT INTO main.{table} SELECT * FROM incoming.{table}")
+        db.commit()
+        return {"imported": True, "reason": reason, "source": source, "previous": destination}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--destination", required=True)
+    arguments = parser.parse_args()
+    print(json.dumps(sync(arguments.source, arguments.destination), ensure_ascii=False))
