@@ -53,10 +53,13 @@ def sync(source_path, destination_path, *, include_bars=True):
         raise FileNotFoundError(source_path)
     destination_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with sqlite3.connect(destination_path, timeout=60) as db:
+    with sqlite3.connect(destination_path, timeout=60, uri=True) as db:
         db.row_factory = sqlite3.Row
         market_scan_store.init_schema(db)
-        db.execute("ATTACH DATABASE ? AS incoming", (str(source_path),))
+        # The release snapshot can live in a read-only deployment directory.
+        # Attach it explicitly read-only so SQLite never tries to create a
+        # rollback journal beside the published artifact during the import.
+        db.execute("ATTACH DATABASE ? AS incoming", (source_path.as_uri() + "?mode=ro&immutable=1",))
         source = summary(db, "incoming")
         destination = summary(db, "main")
         if source is None:
@@ -80,8 +83,8 @@ def sync_market_bars(source_path, destination_path):
     destination_path = Path(destination_path).resolve()
     if not source_path.is_file():
         raise FileNotFoundError(source_path)
-    with sqlite3.connect(destination_path, timeout=60) as db:
-        db.execute("ATTACH DATABASE ? AS incoming", (str(source_path),))
+    with sqlite3.connect(destination_path, timeout=60, uri=True) as db:
+        db.execute("ATTACH DATABASE ? AS incoming", (source_path.as_uri() + "?mode=ro&immutable=1",))
         source_count = db.execute("SELECT COUNT(*) FROM incoming.market_bars").fetchone()[0]
         destination_count = db.execute("SELECT COUNT(*) FROM main.market_bars").fetchone()[0]
         if source_count <= destination_count:
