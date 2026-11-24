@@ -157,7 +157,7 @@
             <option value="financial">金融前 10</option>
             <option value="telecom">電信營運商前 10</option>
             <option value="consumer">消費品前 50</option>
-            <option value="energy">AI電力</option>
+            <option value="energy">能源前 20</option>
             <option value="russell2000">羅素2000</option>
             <option value="sheet" selected>觀察清單</option>
             <option value="etf">ETF清單</option>
@@ -219,7 +219,311 @@
     let watchlistSymbols=[];
     function localWatchlist(){return [...watchlistSymbols]}
     function watchlistId(){let id=localStorage.getItem(WATCHLIST_ID_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(WATCHLIST_ID_KEY,id)}return id}
-    async function migrateLocalWatchlist(){let old=[];try{old=JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'[]')}catch{}if(!Array.isArray(old)||!old.length)return;for(const symbol of [...new Set(old.filter(s=>typeof s==='string…3930 tokens truncated…     const symbol = event.target.closest('[data-detail]')?.dataset.detail;
+    async function migrateLocalWatchlist(){let old=[];try{old=JSON.parse(localStorage.getItem(WATCHLIST_KEY)||'[]')}catch{}if(!Array.isArray(old)||!old.length)return;for(const symbol of [...new Set(old.filter(s=>typeof s==='string'))])await api('/api/my-holdings',{method:'POST',body:JSON.stringify({symbol})});localStorage.removeItem(WATCHLIST_KEY)}
+    const FILTERS = [
+      ['all','全部'], ['spike','爆大量'], ['positive','負→正'], ['golden','金叉'],
+      ['negative','正→負'], ['death','死叉'], ['spike_golden','爆量＋金叉'],
+      ['spike_positive','爆量＋負轉正'], ['spike_death','爆量＋死叉'], ['spike_negative','爆量＋正轉負'],
+      ['golden_positive','金叉+負轉正'], ['death_negative','死叉+正轉負']
+    ];
+    let snapshot = null, marketFilter = 'all', marketSort = 'avg_dollar_volume', marketDesc = true, marketPage = 0;
+    const NASDAQ_PAGE_SIZE = 500;
+    let snapshotRequest = 0, snapshotController = null, snapshotSupported = true;
+    const marketBody = $('#marketRows'), scanEmpty = $('#scanEmpty'), scanMeta = $('#scanMeta');
+    const scanNotice = $('#scanNotice'), scanRetry = $('#scanRetry');
+    const publishTime = new Intl.DateTimeFormat('zh-TW', {
+      timeZone:'Asia/Taipei', month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false
+    });
+
+    function matchesFilter(row, key) {
+      if (key === 'all') return true;
+      if (key === 'spike') return row.spike;
+      if (key === 'golden_positive') return Boolean(row.golden && row.positive);
+      if (key === 'death_negative') return Boolean(row.death && row.negative);
+      if (key.startsWith('spike_')) {
+        const signalDate = row[key.slice(6)];
+        return row.spike && (row.spike_dates || [row.date]).includes(signalDate);
+      }
+      return Boolean(row[key]);
+    }
+
+    function marketRow(row, awaitingConfirmation = false) {
+      const tr = document.createElement('tr');
+      const ticker = document.createElement('button');
+      ticker.type = 'button';
+      ticker.className = 'tickerlink';
+      ticker.dataset.detail = row.symbol;
+      ticker.textContent = row.symbol;
+      ticker.setAttribute('aria-label', `查看 ${row.symbol} 詳細資料`);
+      const symbolCell = tr.insertCell();
+      symbolCell.append(ticker);
+      if (awaitingConfirmation) {
+        const note = document.createElement('small');
+        note.className = 'sub';
+        note.textContent = ' 待複核';
+        symbolCell.append(note);
+      }
+      const spikeDate = row.spike_dates?.at(-1) || '';
+      const fields = [
+        [stockPrice(row.close), ''], [formatChangeAmount(row), row.change_pct >= 0 ? 'positive' : 'negative'], [pct(row.change_pct), row.change_pct >= 0 ? 'positive' : 'negative'],
+        [row.golden, 'sigbull'], [row.positive, 'sigbull'], [row.negative, 'sigbear'], [row.death, 'sigbear'],
+        [spikeDate, spikeDate ? 'volhot' : '']
+      ];
+      for (const [value, style] of fields) {
+        const cell = tr.insertCell();
+        const isDate = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+        cell.textContent = isDate ? value.slice(5).replace('-', '/') : value || '';
+        if (value) cell.className = style;
+        if (isDate) { cell.classList.add('scan-date'); cell.title = value; }
+      }
+      return tr;
+    }
+
+    function showMissingTargets(group) {
+      const panel = $('#scanMissing');
+      const missing = (snapshot.missing || []).filter(item => group === 'all' || item.groups.includes(group));
+      panel.hidden = !missing.length;
+      if (!missing.length) {
+        panel.open = false;
+        return;
+      }
+      panel.open = group !== 'all';
+      panel.querySelector('summary').textContent = `尚未取得行情的代號（${missing.length} 檔）`;
+      const items = missing.map(item => {
+        const li = document.createElement('li');
+        const symbol = document.createElement('strong');
+        symbol.textContent = item.symbol;
+        li.append(symbol, `　${item.reason}`);
+        return li;
+      });
+      panel.querySelector('ul').replaceChildren(...items);
+    }
+
+    const DATE_SORT_KEYS = new Set(['golden','positive','negative','death','spike_date']);
+    function changeAmount(row) { const amount=Number(row.change); if(Number.isFinite(amount))return amount; const close=Number(row.close),rate=Number(row.change_pct); return Number.isFinite(close)&&Number.isFinite(rate)?(rate===-100?-close:close*rate/(100+rate)):0; }
+    function formatChangeAmount(row) { const amount=changeAmount(row); return `${amount>0?'+':''}${new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(amount)}`; }
+    function rowSortValue(row, key) {
+      if (key === 'change_amount') return changeAmount(row);
+      if (key === 'spike_date') {
+        const dates = row.spike_dates || [];
+        return dates.at(-1) || '';
+      }
+      return row[key] ?? '';
+    }
+
+    function drawMarketRows() {
+      if (!snapshot) return;
+      const group = $('#marketGroup').value;
+      const all = group === 'all';
+      const groupRows = all ? snapshot.rows : snapshot.rows.filter(row => row.groups.includes(group));
+      const coverage = all ? snapshot : snapshot.groups[group];
+      showMissingTargets(group);
+      const matchingRows = groupRows.filter(row => matchesFilter(row, marketFilter));
+      const rows = matchingRows.filter(row => {
+        if (!DATE_SORT_KEYS.has(marketSort)) return true;
+        if (marketSort === 'spike_date') return rowSortValue(row, marketSort) !== '';
+        return Boolean(row[marketSort]);
+      });
+      for (const button of filterBar.children) {
+        const key = button.dataset.filter;
+        const count = key === marketFilter ? rows.length : groupRows.filter(row => matchesFilter(row, key)).length;
+        button.querySelector('.filter-count').textContent = `${count} 檔`;
+      }
+      rows.sort((a, b) => {
+        const first = rowSortValue(a, marketSort), second = rowSortValue(b, marketSort);
+        const order = typeof first === 'number' && typeof second === 'number'
+          ? first - second : String(first).localeCompare(String(second));
+        return (marketDesc ? -order : order) || a.symbol.localeCompare(b.symbol);
+      });
+      const paginated = ['dow', 'nasdaq', 'russell2000'].includes(group) || all;
+      const pageCount = Math.max(1, Math.ceil(rows.length / NASDAQ_PAGE_SIZE));
+      marketPage = Math.min(marketPage, pageCount - 1);
+      const visibleRows = paginated ? rows.slice(marketPage * NASDAQ_PAGE_SIZE, (marketPage + 1) * NASDAQ_PAGE_SIZE) : rows;
+      const pagers = [
+        {nav: $('#nasdaqPaginationTop'), label: $('#nasdaqPageLabelTop'), previous: $('#nasdaqPrevTop'), next: $('#nasdaqNextTop')},
+        {nav: $('#nasdaqPagination'), label: $('#nasdaqPageLabel'), previous: $('#nasdaqPrev'), next: $('#nasdaqNext')}
+      ];
+      const pageTitle = group === 'all' ? '全部' : (snapshot.groups[group]?.label || group);
+      const pageLabel = `${pageTitle} · 第 ${marketPage + 1} / ${pageCount} 頁 · ${rows.length.toLocaleString()} 檔`;
+      for (const pager of pagers) {
+        pager.nav.hidden = !paginated;
+        if (paginated) {
+          pager.label.textContent = pageLabel;
+          pager.previous.disabled = marketPage === 0;
+          pager.next.disabled = marketPage >= pageCount - 1;
+        }
+      }
+      const confirming = snapshot.phase === 'confirmation';
+      const pending = new Set(snapshot.confirmation_pending || []);
+      marketBody.replaceChildren(...visibleRows.map(row => marketRow(row, confirming && pending.has(row.symbol))));
+      const targets = coverage?.target_count;
+      const meta = [`交易日 ${snapshot.as_of}`, `有行情 ${groupRows.length} / ${targets ?? '—'} 檔`];
+      if (confirming) {
+        const confirmed = groupRows.filter(row => !pending.has(row.symbol)).length;
+        meta.push(`收盤複核 ${confirmed} / ${targets ?? '—'} 檔`);
+      } else if (snapshot.phase === 'preliminary') {
+        meta.push('初掃');
+      }
+      if (marketFilter !== 'all') meta.push(`符合 ${rows.length} 檔`);
+      const published = Date.parse(snapshot.published_at);
+      if (Number.isFinite(published)) meta.push(`${publishTime.format(published)} 發布（台北時間）`);
+      scanMeta.textContent = meta.join(' · ');
+      const noMatches = !rows.length && groupRows.length > 0;
+      scanEmpty.classList.toggle('scan-no-match', noMatches);
+      scanEmpty.hidden = rows.length > 0;
+      if (noMatches) scanEmpty.textContent = DATE_SORT_KEYS.has(marketSort) && matchingRows.length
+        ? '此欄位目前沒有符合的日期訊號' : '此篩選目前沒有符合的股票';
+      else if (!rows.length) scanEmpty.textContent = targets === 0 ? '此區塊沒有掃描標的。'
+        : `清單已讀入 ${coverage?.target_count ?? targets} 檔代號，目前沒有可用行情；代號列於下方。`;
+      for (const button of $('#market-scan').querySelectorAll('[data-sort]')) {
+        const header = button.closest('th');
+        if (button.dataset.sort === marketSort) header.setAttribute('aria-sort', marketDesc ? 'descending' : 'ascending');
+        else header.removeAttribute('aria-sort');
+      }
+    }
+
+    function attemptNotice(attempt) {
+      if (!attempt || (snapshot && attempt.as_of < snapshot.as_of)) return '';
+      const day = attempt.as_of || '';
+      const phase = attempt.phase === 'confirmation' ? '複核' : '初掃';
+      if (attempt.status === 'failed') return `${day} ${phase}未取得足夠行情。${snapshot ? '目前顯示最近一次發布的結果。' : ''}`;
+      if (attempt.status === 'running') return `${day} ${phase}進行中。${snapshot ? '完成後會發布新結果。' : ''}`;
+      return '';
+    }
+
+    async function loadMarketSnapshot(background = false) {
+      if (!snapshotSupported) return;
+      const request = ++snapshotRequest;
+      if (snapshotController) snapshotController.abort();
+      const controller = new AbortController();
+      snapshotController = controller;
+      if (!snapshot && !background) {
+        scanRetry.hidden = true;
+        scanNotice.hidden = true;
+        scanEmpty.textContent = '正在讀取已發布的掃描結果…';
+      }
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      try {
+        const group = $('#marketGroup').value;
+        const endpoint = group === 'my' ? '/api/watchlist-scan' : `/api/market-scan/latest?group=${encodeURIComponent(group)}`;
+        const headers = {Accept:'application/json'};
+        if (group === 'my') headers['X-Watchlist-ID']=watchlistId();
+        const response = await fetch(endpoint, {
+          cache:'no-store', headers, signal:controller.signal
+        });
+        const json = response.headers.get('Content-Type')?.includes('application/json');
+        const data = json ? await response.json() : null;
+        if (request !== snapshotRequest) return;
+        if (response.status === 503 && data?.status === 'pending') {
+          if (!snapshot) scanEmpty.textContent = '尚未發布第一份掃描結果。';
+          scanNotice.textContent = attemptNotice(data.latest_attempt);
+          if (snapshot && !scanNotice.textContent) scanNotice.textContent = '目前顯示上次成功讀取的結果。';
+        } else if (!response.ok || data?.status !== 'complete' || !Array.isArray(data.rows) || !data.groups) {
+          const alternate = location.hostname.endsWith('.workers.dev') || location.hostname.endsWith('.chatgpt.site');
+          if (alternate && (response.status === 404 || (response.ok && !json))) {
+            snapshotSupported = false;
+            if (!snapshot) scanEmpty.textContent = '此版本沒有已發布的掃描結果。';
+            $('#scanProductionLink').hidden = false;
+            scanRetry.hidden = true;
+            return;
+          }
+          if (response.status === 401 || response.status === 503) throw new Error(data?.error || '此區塊目前無法讀取。');
+          throw new Error(data?.error || `無法讀取股票區塊（HTTP ${response.status}）。`);
+        } else {
+          snapshot = data;
+          drawMarketRows();
+          scanNotice.textContent = attemptNotice(data.latest_attempt);
+        }
+        scanNotice.hidden = !scanNotice.textContent;
+        scanRetry.hidden = Boolean(snapshot);
+      } catch (error) {
+        if (request !== snapshotRequest || error.name === 'AbortError') return;
+        if (snapshot) {
+          if ($('#marketGroup').value === 'my') {
+            snapshot = null;
+            marketBody.replaceChildren();
+            scanMeta.textContent = '';
+            scanNotice.hidden = true;
+            scanEmpty.hidden = false;
+            scanEmpty.textContent = error.message || '無法讀取此瀏覽器的持股掃描。';
+          } else {
+            scanNotice.textContent = '暫時無法更新，目前顯示上次成功讀取的結果。';
+            scanNotice.hidden = false;
+          }
+        } else {
+          scanEmpty.textContent = error.message === 'Failed to fetch' ? '暫時無法讀取已發布的掃描結果。' : error.message;
+          scanEmpty.hidden = false;
+        }
+        scanRetry.hidden = false;
+      } finally {
+        clearTimeout(timeout);
+        if (request === snapshotRequest) snapshotController = null;
+      }
+    }
+
+    const filterBar = $('#scanFilters');
+    for (const [key, label] of FILTERS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.filter = key;
+      button.textContent = label;
+      const count = document.createElement('span');
+      count.className = 'filter-count';
+      count.id = 'filter-count-' + key;
+      count.textContent = '—';
+      button.append(count);
+      button.setAttribute('aria-label', label);
+      button.setAttribute('aria-describedby', count.id);
+      button.classList.toggle('active', key === marketFilter);
+      button.setAttribute('aria-pressed', String(key === marketFilter));
+      filterBar.append(button);
+    }
+    filterBar.addEventListener('click', event => {
+      const key = event.target.closest('[data-filter]')?.dataset.filter;
+      if (!key) return;
+      marketFilter = key;
+      marketPage = 0;
+      for (const button of filterBar.children) {
+        const selected = button.dataset.filter === key;
+        button.classList.toggle('active', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      }
+      marketSort = key === 'spike' ? 'spike_date' : 'avg_dollar_volume';
+      marketDesc = true;
+      drawMarketRows();
+    });
+    $('#marketGroup').addEventListener('change', () => {
+      marketPage = 0;
+      localStorage.setItem(marketGroupStorageKey,$('#marketGroup').value);
+      $('#scanMissing').open = false;
+      loadMarketSnapshot();
+    });
+    $('#market-scan thead').addEventListener('click', event => {
+      const key = event.target.closest('[data-sort]')?.dataset.sort;
+      if (!key) return;
+      marketDesc = key === marketSort ? !marketDesc : false;
+      marketSort = key;
+      marketPage = 0;
+      drawMarketRows();
+    });
+    for (const id of ['nasdaqPrev', 'nasdaqPrevTop']) {
+      $(`#${id}`).addEventListener('click', () => { if (marketPage > 0) { marketPage--; drawMarketRows(); } });
+    }
+    for (const id of ['nasdaqNext', 'nasdaqNextTop']) {
+      $(`#${id}`).addEventListener('click', () => { marketPage++; drawMarketRows(); });
+    }
+    $('#tickerLookup').addEventListener('submit', event => {
+      event.preventDefault();
+      const symbol = $('#tickerLookupSymbol').value.trim().toUpperCase();
+      if (!/^[A-Z0-9.^=-]{1,20}$/.test(symbol)) {
+        $('#tickerLookupStatus').textContent = '請輸入有效的美股代號，例如 AAPL 或 BRK-B。';
+        return;
+      }
+      $('#tickerLookupStatus').textContent = '';
+      openStockDetail(symbol);
+    });
+    marketBody.addEventListener('click', event => {
+      const symbol = event.target.closest('[data-detail]')?.dataset.detail;
       if (symbol) openStockDetail(symbol);
     });
     scanRetry.addEventListener('click', () => loadMarketSnapshot());
@@ -632,4 +936,3 @@
     start();
   </script>
 </body></html>
-
