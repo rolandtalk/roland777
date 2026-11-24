@@ -10,9 +10,9 @@ const GROUPS = {
   financial: ["JPM","BAC","WFC","GS","MS","C","BLK","AXP","SCHW","COF"],
   telecom: ["TMUS","VZ","T","CHTR","LUMN","FYBR","USM","TDS"],
   consumer: ["AMZN","WMT","COST","HD","MCD","LOW","NKE","SBUX","TGT","PG","KO","PEP"],
-  energy: ["CEG","VST","TLN","NRG","NEE","AEP","SO","FE","DUK","GEV","BE","ETN","PWR","XLU","GRID"]
+  energy: ["XOM","CVX","COP","EOG","SLB","MPC","PSX","OXY","VLO","KMI"]
 };
-const GROUP_LABELS = {sp500:"S&P 500 representative",healthcare:"Healthcare",financial:"Financials",telecom:"Telecom operators",consumer:"Consumer products",energy:"AI電力"};
+const GROUP_LABELS = {sp500:"S&P 500 representative",healthcare:"Healthcare",financial:"Financials",telecom:"Telecom operators",consumer:"Consumer products",energy:"Energy"};
 const COOKIE = "denny888_holdings";
 const cache = new Map();
 

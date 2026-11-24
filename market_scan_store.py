@@ -14,7 +14,7 @@ import yfinance as yf
 
 GROUP_LABELS = {
     "sp500": "S&P 500", "dow": "道瓊工業", "healthcare": "醫療保健", "financial": "金融",
-    "telecom": "電信營運商", "consumer": "消費品", "energy": "AI電力",
+    "telecom": "電信營運商", "consumer": "消費品", "energy": "能源",
     "russell2000": "羅素2000", "sheet": "觀察清單", "etf": "ETF清單", "nasdaq": "Nasdaq",
 }
 PRICE_WINDOW = 200
