@@ -14,7 +14,7 @@ import yfinance as yf
 
 GROUP_LABELS = {
     "sp500": "S&P 500", "dow": "道瓊工業", "healthcare": "醫療保健", "financial": "金融",
-    "telecom": "電信營運商", "consumer": "消費品", "energy": "能源",
+    "telecom": "電信營運商", "consumer": "消費品", "energy": "AI電力",
     "russell2000": "羅素2000", "sheet": "觀察清單", "etf": "ETF清單", "nasdaq": "Nasdaq",
 }
 PRICE_WINDOW = 200
@@ -531,3 +531,4 @@ def read_scan(db_path, group="all", as_of=None):
                 volume_threshold=1.5, volume_window=VOLUME_WINDOW,
                 volume_baseline_window=VOLUME_BASELINE_WINDOW,
                 price_window=PRICE_WINDOW, event_window=EVENT_WINDOW)
+

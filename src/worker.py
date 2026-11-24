@@ -16,7 +16,10 @@ GROUPS = {
     "financial": ("Financials", "Financial Services", 10),
     "telecom": ("Telecom operators", "Telecom Services", 10),
     "consumer": ("Consumer products", "Consumer Defensive", 50),
-    "energy": ("Energy", "Energy", 20),
+    "energy": ("AI電力", None, 15),
+}
+FIXED_GROUPS = {
+    "energy": ["CEG", "VST", "TLN", "NRG", "NEE", "AEP", "SO", "FE", "DUK", "GEV", "BE", "ETN", "PWR", "XLU", "GRID"],
 }
 LABELS = {
     "macd_positive": "MACD 線轉正",
@@ -252,6 +255,10 @@ class Default(WorkerEntrypoint):
 
     async def market_symbols(self, group):
         if group not in GROUPS: raise ValueError("未知的股票分類")
+        if group in FIXED_GROUPS:
+            symbols = FIXED_GROUPS[group]
+            await self.run("INSERT INTO universe_cache(group_name,symbols,updated_at) VALUES(?,?,?) ON CONFLICT(group_name) DO UPDATE SET symbols=excluded.symbols,updated_at=excluded.updated_at", group, json.dumps(symbols), datetime.now(timezone.utc).isoformat())
+            return symbols
         cached = await self.all("SELECT symbols,updated_at FROM universe_cache WHERE group_name=?", group)
         if cached:
             updated = datetime.fromisoformat(cached[0]["updated_at"])
@@ -309,3 +316,4 @@ class Default(WorkerEntrypoint):
                 continue
         label = GROUPS[group][0]
         return {"group": group, "group_label": label, "as_of": max((r["date"] for r in rows), default=""), "rows": rows, "count": len(rows), "total": len(symbols), "offset": offset, "next_offset": offset + limit if offset + limit < len(symbols) else None, "volume_threshold": 1.5, "volume_window": 5, "volume_baseline_window": 60}
+
