@@ -139,11 +139,14 @@ if PUBLIC_SHARED:
     MARKET_SNAPSHOT_SYNC_STATUS = {"state": "starting"}
 
     def _sync_release_market_snapshot():
+        phase = "load_snapshot"
         try:
             from scripts.sync_market_snapshot import sync, sync_market_bars
             source = ROOT / "data" / "market_snapshot.sqlite"
+            phase = "market_tables"
             MARKET_SNAPSHOT_SYNC_STATUS.update(state="syncing_market_tables")
             market_result = sync(source, DB_PATH, include_bars=False)
+            phase = "price_history"
             MARKET_SNAPSHOT_SYNC_STATUS.update(state="syncing_price_history", market=market_result)
             bars_result = sync_market_bars(source, DB_PATH)
             MARKET_SNAPSHOT_SYNC_STATUS.clear()
@@ -151,7 +154,8 @@ if PUBLIC_SHARED:
             app.logger.info("Release market snapshot sync: %s", MARKET_SNAPSHOT_SYNC_STATUS)
         except Exception as exc:
             MARKET_SNAPSHOT_SYNC_STATUS.clear()
-            MARKET_SNAPSHOT_SYNC_STATUS.update(state="failed", error_type=type(exc).__name__)
+            MARKET_SNAPSHOT_SYNC_STATUS.update(state="failed", phase=phase,
+                                               error_type=type(exc).__name__, message=str(exc)[:200])
             app.logger.exception("Release market snapshot sync failed")
 
     threading.Thread(target=_sync_release_market_snapshot, name="market-snapshot-sync", daemon=True).start()
