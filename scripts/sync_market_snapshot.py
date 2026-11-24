@@ -46,7 +46,7 @@ def should_import(source, destination):
     return True, "same session has a newer, broader publication"
 
 
-def sync(source_path, destination_path):
+def sync(source_path, destination_path, *, include_bars=True):
     source_path = Path(source_path).resolve()
     destination_path = Path(destination_path).resolve()
     if not source_path.is_file():
@@ -66,11 +66,40 @@ def sync(source_path, destination_path):
             return {"imported": False, "reason": reason, "source": source, "destination": destination}
 
         db.execute("BEGIN IMMEDIATE")
-        for table in MARKET_TABLES:
+        tables = MARKET_TABLES if include_bars else tuple(table for table in MARKET_TABLES if table != "market_bars")
+        for table in tables:
             db.execute(f"DELETE FROM main.{table}")
             db.execute(f"INSERT INTO main.{table} SELECT * FROM incoming.{table}")
         db.commit()
         return {"imported": True, "reason": reason, "source": source, "previous": destination}
+
+
+def sync_market_bars(source_path, destination_path):
+    """Merge price history without blocking application startup on the full bar table."""
+    source_path = Path(source_path).resolve()
+    destination_path = Path(destination_path).resolve()
+    if not source_path.is_file():
+        raise FileNotFoundError(source_path)
+    with sqlite3.connect(destination_path, timeout=60) as db:
+        db.execute("ATTACH DATABASE ? AS incoming", (str(source_path),))
+        source_count = db.execute("SELECT COUNT(*) FROM incoming.market_bars").fetchone()[0]
+        destination_count = db.execute("SELECT COUNT(*) FROM main.market_bars").fetchone()[0]
+        if source_count <= destination_count:
+            return {"imported": False, "source_count": source_count,
+                    "destination_count": destination_count, "changed": 0}
+        db.execute("BEGIN IMMEDIATE")
+        before = db.total_changes
+        db.execute("""INSERT INTO main.market_bars(symbol,day,close,volume)
+                      SELECT symbol,day,close,volume FROM incoming.market_bars WHERE 1
+                      ON CONFLICT(symbol,day) DO UPDATE SET
+                        close=excluded.close,volume=excluded.volume
+                      WHERE main.market_bars.close != excluded.close
+                         OR main.market_bars.volume != excluded.volume""")
+        changed = db.total_changes - before
+        db.commit()
+        return {"imported": True, "source_count": source_count,
+                "destination_count": db.execute("SELECT COUNT(*) FROM main.market_bars").fetchone()[0],
+                "changed": changed}
 
 
 if __name__ == "__main__":

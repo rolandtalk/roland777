@@ -8,6 +8,7 @@ import urllib.request
 import math
 import os
 import re
+import threading
 import uuid
 from contextlib import closing, contextmanager
 from functools import lru_cache
@@ -135,9 +136,27 @@ def init_db():
 # block. Initialize every table during import so both launch methods work.
 init_db()
 if PUBLIC_SHARED:
-    from scripts.sync_market_snapshot import sync as sync_market_snapshot
-    _market_sync = sync_market_snapshot(ROOT / "data" / "market_snapshot.sqlite", DB_PATH)
-    app.logger.info("Release market snapshot sync: %s", _market_sync)
+    MARKET_SNAPSHOT_SYNC_STATUS = {"state": "starting"}
+
+    def _sync_release_market_snapshot():
+        try:
+            from scripts.sync_market_snapshot import sync, sync_market_bars
+            source = ROOT / "data" / "market_snapshot.sqlite"
+            MARKET_SNAPSHOT_SYNC_STATUS.update(state="syncing_market_tables")
+            market_result = sync(source, DB_PATH, include_bars=False)
+            MARKET_SNAPSHOT_SYNC_STATUS.update(state="syncing_price_history", market=market_result)
+            bars_result = sync_market_bars(source, DB_PATH)
+            MARKET_SNAPSHOT_SYNC_STATUS.clear()
+            MARKET_SNAPSHOT_SYNC_STATUS.update(state="complete", market=market_result, bars=bars_result)
+            app.logger.info("Release market snapshot sync: %s", MARKET_SNAPSHOT_SYNC_STATUS)
+        except Exception as exc:
+            MARKET_SNAPSHOT_SYNC_STATUS.clear()
+            MARKET_SNAPSHOT_SYNC_STATUS.update(state="failed", error_type=type(exc).__name__)
+            app.logger.exception("Release market snapshot sync failed")
+
+    threading.Thread(target=_sync_release_market_snapshot, name="market-snapshot-sync", daemon=True).start()
+else:
+    MARKET_SNAPSHOT_SYNC_STATUS = {"state": "disabled"}
 
 
 def sync_sheet_holdings(force=False):
@@ -325,6 +344,11 @@ def health():
     except sqlite3.Error:
         return jsonify(status="unavailable", commit=RELEASE_COMMIT), 503
     return jsonify(status="ok", commit=RELEASE_COMMIT)
+
+
+@app.get("/api/market-snapshot-status")
+def market_snapshot_status():
+    return jsonify(MARKET_SNAPSHOT_SYNC_STATUS)
 
 
 @app.get("/manifest.webmanifest")
