@@ -493,6 +493,11 @@ def read_scan(db_path, group="all", as_of=None):
     if not saved:
         return dict(status="pending", error="此交易日尚無已發布的掃描結果。", rows=[], latest_attempt=latest_attempt)
     groups, results, missing_reasons = (json.loads(saved[k]) for k in ("members", "results", "missing"))
+    # The energy roster is maintained in code. Older published snapshots may
+    # still contain the retired energy-sector list, so present the current
+    # AI-power roster even before the next scheduled market scan refreshes it.
+    from market_universe import AI_POWER_SYMBOLS
+    groups["energy"] = AI_POWER_SYMBOLS.copy()
     # Normalize persisted rows so opposite directions cannot be selected together.
     for row in results.values():
         _normalize_recent_signals(row)
