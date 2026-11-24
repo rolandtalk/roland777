@@ -134,6 +134,10 @@ def init_db():
 # `flask --app app run` imports the module instead of executing the `__main__`
 # block. Initialize every table during import so both launch methods work.
 init_db()
+if PUBLIC_SHARED:
+    from scripts.sync_market_snapshot import sync as sync_market_snapshot
+    _market_sync = sync_market_snapshot(ROOT / "data" / "market_snapshot.sqlite", DB_PATH)
+    app.logger.info("Release market snapshot sync: %s", _market_sync)
 
 
 def sync_sheet_holdings(force=False):

@@ -74,11 +74,6 @@ with open("/tmp/snapshot.db", "rb") as snapshot:
         exec "${box[@]}" --bind "$store/data" /data --setenv DENNY888_DB_PATH /data/portfolio.db \
             --setenv XDG_CACHE_HOME /data/cache /venv/bin/python /app/scheduled_market_scan.py
         ;;
-    sync-market-snapshot)
-        exec "${box[@]}" --bind "$store/data" /data --setenv DENNY888_DB_PATH /data/portfolio.db \
-            /venv/bin/python /app/scripts/sync_market_snapshot.py \
-            --source /app/data/market_snapshot.sqlite --destination /data/portfolio.db
-        ;;
     serve)
         box+=(--bind "$store/data" /data --setenv DENNY888_DB_PATH /data/portfolio.db
               --setenv DENNY888_PUBLIC_SHARED 1

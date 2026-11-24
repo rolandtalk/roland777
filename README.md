@@ -43,7 +43,7 @@ python -m flask --app app run --host 127.0.0.1 --port 5002
 
 ## GitHub 市場行情快照
 
-`data/market_snapshot.sqlite` 是從本機 `portfolio.db` 匯出的市場資料快照，包含掃描結果、分類名單、掃描紀錄及日線，不包含 `holdings`、`user_holdings` 或 `alerts` 個人資料表。更新快照時執行 `python scripts/export_market_snapshot.py`，再提交此檔案。這是程式庫中的靜態快照；正式 Raspberry Pi 服務仍使用 `~/.local/share/denny777/data/portfolio.db`，兩者不會因推送程式碼而自動同步。
+`data/market_snapshot.sqlite` 是從本機 `portfolio.db` 匯出的市場資料快照，包含掃描結果、分類名單、掃描紀錄及日線，不包含 `holdings`、`user_holdings` 或 `alerts` 個人資料表。更新快照時執行 `python scripts/export_market_snapshot.py`，再提交此檔案。正式 Raspberry Pi 服務仍使用 `~/.local/share/denny777/data/portfolio.db`；新版本啟動時會將較新且覆蓋度不低於現有資料的市場表同步進持久資料庫，並保留個人持股、提醒及瀏覽器清單。舊快照不會覆蓋較新的正式資料。
 
 ## ropihung 部署
 
