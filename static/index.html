@@ -152,11 +152,13 @@
           <label class="sub" for="marketGroup">股票區塊</label>
           <select id="marketGroup">
             <option value="sp500">S&amp;P 500</option>
+            <option value="dow">道瓊工業</option>
             <option value="healthcare">醫療保健前 50</option>
             <option value="financial">金融前 10</option>
             <option value="telecom">電信營運商前 10</option>
             <option value="consumer">消費品前 50</option>
             <option value="energy">能源前 20</option>
+            <option value="russell2000">羅素2000</option>
             <option value="sheet" selected>觀察清單</option>
             <option value="etf">ETF清單</option>
             <option value="my">我的持股</option>
@@ -333,7 +335,7 @@
           ? first - second : String(first).localeCompare(String(second));
         return (marketDesc ? -order : order) || a.symbol.localeCompare(b.symbol);
       });
-      const paginated = group === 'nasdaq' || all;
+      const paginated = ['dow', 'nasdaq', 'russell2000'].includes(group) || all;
       const pageCount = Math.max(1, Math.ceil(rows.length / NASDAQ_PAGE_SIZE));
       marketPage = Math.min(marketPage, pageCount - 1);
       const visibleRows = paginated ? rows.slice(marketPage * NASDAQ_PAGE_SIZE, (marketPage + 1) * NASDAQ_PAGE_SIZE) : rows;
@@ -341,7 +343,8 @@
         {nav: $('#nasdaqPaginationTop'), label: $('#nasdaqPageLabelTop'), previous: $('#nasdaqPrevTop'), next: $('#nasdaqNextTop')},
         {nav: $('#nasdaqPagination'), label: $('#nasdaqPageLabel'), previous: $('#nasdaqPrev'), next: $('#nasdaqNext')}
       ];
-      const pageLabel = `${group === 'nasdaq' ? 'Nasdaq' : '全部'} · 第 ${marketPage + 1} / ${pageCount} 頁 · ${rows.length.toLocaleString()} 檔`;
+      const pageTitle = group === 'all' ? '全部' : (snapshot.groups[group]?.label || group);
+      const pageLabel = `${pageTitle} · 第 ${marketPage + 1} / ${pageCount} 頁 · ${rows.length.toLocaleString()} 檔`;
       for (const pager of pagers) {
         pager.nav.hidden = !paginated;
         if (paginated) {

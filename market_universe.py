@@ -13,7 +13,9 @@ import yfinance as yf
 MARKET_LISTS_CSV = "https://docs.google.com/spreadsheets/d/1miH6Rv7AS0xI8bxM-9X-kHTErM3SuPmx-55xh4-nj28/export?format=csv&gid=0"
 SP500_PAGE = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SP500_MIRROR = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
+DOW_PAGE = "https://en.wikipedia.org/wiki/List_of_Dow_Jones_Industrial_Average_companies"
 NASDAQ_LIST = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
+RUSSELL2000_HOLDINGS = "https://www.ishares.com/us/products/239710/ishares-russell-2000-etf/latest-holdings.csv"
 NON_COMMON_INSTRUMENT = re.compile(
     r"\b(?:preferred|warrants?|units?|rights?|notes?|debentures?|bonds?|depositary receipts?)\b", re.I
 )
@@ -81,6 +83,48 @@ def sp500_symbols():
         return validate_sp500(row["Symbol"] for row in rows)
 
 
+def dow_symbols():
+    """Return the current 30 Dow Jones Industrial Average constituents."""
+    page = fetch_text(DOW_PAGE)
+    table = re.search(r'<table\b[^>]*\bid="constituents"[^>]*>(.*?)</table>', page, re.S)
+    if not table:
+        raise ValueError("找不到道瓊工業成分表")
+    symbols = []
+    for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", table[1], re.S):
+        cells = re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.S)
+        if len(cells) >= 3:
+            value = html.unescape(re.sub(r"<[^>]+>", "", cells[2])).strip()
+            if value:
+                symbols.append(yahoo_symbol(value))
+    symbols = list(dict.fromkeys(symbols))
+    if len(symbols) != 30:
+        raise ValueError(f"道瓊工業成分清單僅取得 {len(symbols)} 檔")
+    return symbols
+
+
+def russell2000_symbols():
+    """Use current IWM equity holdings as the free, daily-updated Russell 2000 roster."""
+    source = fetch_text(RUSSELL2000_HOLDINGS)
+    rows = list(csv.reader(io.StringIO(source)))
+    header = next((index for index, row in enumerate(rows)
+                   if len(row) > 3 and row[0].strip() == "Ticker" and row[1].strip() == "Name"), None)
+    if header is None:
+        raise ValueError("iShares Russell 2000 持股 CSV 格式無法辨識")
+    members = []
+    reader = csv.DictReader(io.StringIO("\n".join(source.splitlines()[header:])))
+    for row in reader:
+        if (row.get("Asset Class") or "").strip().casefold() != "equity":
+            continue
+        ticker = (row.get("Ticker") or "").strip().upper()
+        if not ticker or ticker == "-":
+            continue
+        members.append(yahoo_symbol(ticker.replace(" ", "-")))
+    members = list(dict.fromkeys(members))
+    if len(members) < 1800:
+        raise ValueError(f"羅素2000名單僅取得 {len(members)} 檔")
+    return members
+
+
 def nasdaq_symbols(sp500=None):
     """Return Nasdaq-listed equity symbols, excluding funds, special issues, and S&P 500 members."""
     text = fetch_text(NASDAQ_LIST)
@@ -123,6 +167,8 @@ def load_universe():
     return {
         "nasdaq": nasdaq_symbols(sp500),
         "sp500": sp500,
+        "dow": dow_symbols(),
+        "russell2000": russell2000_symbols(),
         "healthcare": ranked_stocks("sector", ["Healthcare"], 50),
         "financial": ranked_stocks("sector", ["Financial Services"], 10),
         "telecom": ranked_stocks("industry", ["Telecom Services"], 10),
