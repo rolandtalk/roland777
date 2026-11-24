@@ -328,14 +328,18 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
 def _download_results(symbols, session, download, *, db_path, published_rows):
     rows, bars, missing = {}, [], {}
     pending = list(symbols)
+    cached_counts = {symbol: _cached_history_count(db_path, symbol, session) for symbol in pending}
     for size in (40, 12, 1):
         # A provider-wide outage should not trigger hundreds of single-name requests.
         if not pending or (size == 1 and len(pending) > 32):
             break
         for start in range(0, len(pending), size):
             batch = pending[start:start + size]
+            # Reuse the 200-bar SQLite history on routine daily scans. Newly added
+            # symbols still get a long initial download so their indicators warm up.
+            history_days = 45 if all(cached_counts.get(symbol, 0) >= PRICE_WINDOW for symbol in batch) else 390
             try:
-                frame = download(batch, start=(session - timedelta(days=390)).isoformat(),
+                frame = download(batch, start=(session - timedelta(days=history_days)).isoformat(),
                                  end=(session + timedelta(days=1)).isoformat(), interval="1d", auto_adjust=True,
                                  group_by="ticker", threads=4, progress=False, timeout=25, multi_level_index=True)
             except Exception:
@@ -343,9 +347,9 @@ def _download_results(symbols, session, download, *, db_path, published_rows):
             for symbol in batch:
                 try:
                     # Retry the provider for full history before considering the stored prefix.
-                    published = published_rows.get(symbol, {}) if size < 40 else {}
-                    if size < 40 and not published.get("bar_count"):
-                        published = {"bar_count": _cached_history_count(db_path, symbol, session)}
+                    published = published_rows.get(symbol, {})
+                    if not published.get("bar_count"):
+                        published = {"bar_count": cached_counts.get(symbol, 0)}
                     row, history = _calculate(symbol, _symbol_frame(frame, symbol, len(batch)), session,
                                               db_path=db_path, published_count=published.get("bar_count", 0))
                 except ValueError as exc:
