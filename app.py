@@ -222,49 +222,37 @@ def holding_dict(row):
     return {"symbol": row["symbol"], "shares": row["shares"], "cost": row["cost"]}
 
 
-def _stored_macd_history(symbol, session):
-    """Use the scheduled scan's confirmed close series before querying Yahoo."""
+def _stored_price_history(symbol, session, *, require_ohlc=False):
+    """Read the scheduled scan's persisted daily bars; never fetch on a web request."""
     with connect() as db:
         rows = db.execute(
-            "SELECT day,close FROM market_bars WHERE symbol=? AND day<=? ORDER BY day DESC LIMIT 260",
-            (symbol, session.isoformat()),
+            "SELECT day,open,high,low,close,volume FROM market_bars "
+            "WHERE symbol=? AND day<=? ORDER BY day DESC LIMIT ?",
+            (symbol, session.isoformat(), market_scan_store.PRICE_WINDOW),
         ).fetchall()
     if not rows or rows[0]["day"] != session.isoformat():
         return None
-    days = [row["day"] for row in reversed(rows)]
-    close = pd.Series(
-        [float(row["close"]) for row in reversed(rows)],
-        index=pd.to_datetime(days),
-        dtype="float64",
-    )
-    if len(close) < 35:
+    values = [dict(row) for row in reversed(rows)]
+    frame = pd.DataFrame(values).set_index("day")
+    frame.index = pd.to_datetime(frame.index)
+    frame = frame.rename(columns={name: name.title() for name in ("open", "high", "low", "close", "volume")})
+    if len(frame) < market_scan_store.MINIMUM_PRICE_BARS:
         return None
+    required = ["Close", "Volume"] + (["Open", "High", "Low"] if require_ohlc else [])
+    if frame[required].isna().any().any():
+        return None
+    return frame
+
+
+def _stored_macd_history(symbol, session):
+    """Calculate MACD from daily bars already saved by a scheduled scan."""
+    frame = _stored_price_history(symbol, session)
+    if frame is None:
+        return None
+    close = frame["Close"].astype("float64")
     macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
     signal = macd.ewm(span=9, adjust=False).mean()
     return pd.DataFrame({"close": close, "macd": macd, "signal": signal}).dropna()
-
-
-def _download_daily_history(symbol, period):
-    """Use the same batch-download path as the scheduled scan, then normalize columns."""
-    frame = yf.download(
-        symbol, period=period, interval="1d", auto_adjust=True,
-        group_by="ticker", threads=False, progress=False, timeout=25,
-        multi_level_index=True,
-    )
-    if frame is None or frame.empty:
-        return pd.DataFrame()
-    return market_scan_store._symbol_frame(frame, symbol, 1)
-
-
-def _require_session_data(frame, symbol, session):
-    if frame is None or frame.empty:
-        raise ValueError(f"{symbol} 尚未取得 {session.isoformat()} 的收盤行情。")
-    dates = pd.DatetimeIndex(frame.index).tz_localize(None).normalize()
-    if dates[-1].date() != session:
-        raise ValueError(f"{symbol} 尚未取得 {session.isoformat()} 的收盤行情；來源最新日期為 {dates[-1].date().isoformat()}。")
-    frame = frame.copy()
-    frame.index = dates
-    return frame
 
 
 @app.after_request
@@ -307,16 +295,11 @@ def personal_scan_payload(owner=None, as_of=None, symbols=None):
     for symbol in symbols:
         if symbol in available:
             continue
-        cache_key = (symbol, session.isoformat())
-        cached = PERSONAL_SCAN_CACHE.get(cache_key)
-        if cached and time.monotonic() - cached[0] < 300:
-            available[symbol] = cached[1]
-            reasons.pop(symbol, None)
-            continue
         try:
-            frame = yf.Ticker(symbol).history(period="2y", interval="1d", auto_adjust=True)
+            frame = _stored_price_history(symbol, session)
+            if frame is None:
+                raise ValueError("資料庫尚無此股票的當日收盤行情；等待初掃／複核完成後即可查詢。")
             row, _ = market_scan_store._calculate(symbol, frame, session, db_path=DB_PATH)
-            PERSONAL_SCAN_CACHE[cache_key] = (time.monotonic(), row)
             available[symbol] = row
             reasons.pop(symbol, None)
         except Exception as exc:
@@ -475,24 +458,10 @@ def delete_holding(symbol):
 
 def fetch_macd(symbol):
     session = latest_due_session(datetime.now(timezone.utc))
-    cached = PRICE_CACHE.get(symbol)
-    if cached and cached[1] == session and time.monotonic() - cached[0] < 240:
-        return cached[2]
     frame = _stored_macd_history(symbol, session)
-    if frame is not None:
-        PRICE_CACHE[symbol] = (time.monotonic(), session, frame)
-        return frame
-    frame = _require_session_data(_download_daily_history(symbol, "1y"), symbol, session)
-    if "Close" not in frame:
-        raise ValueError("找不到價格資料，請確認代號。")
-    close = frame.loc[:session.isoformat(), "Close"].dropna()
-    if len(close) < 35:
-        raise ValueError("可用的日線資料不足。")
-    macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
-    signal = macd.ewm(span=9, adjust=False).mean()
-    values = pd.DataFrame({"close": close, "macd": macd, "signal": signal}).dropna()
-    PRICE_CACHE[symbol] = (time.monotonic(), session, values)
-    return values
+    if frame is None:
+        raise ValueError("資料庫尚無此股票的最新收盤行情；請等待每日初掃／複核完成。")
+    return frame
 
 @app.get("/api/market-scan")
 @app.get("/api/market-scan/latest")
@@ -610,12 +579,9 @@ def stock_detail(symbol):
     try:
         symbol = valid_symbol(symbol)
         session = latest_due_session(datetime.now(timezone.utc))
-        cached = DETAIL_CACHE.get(symbol)
-        if cached and cached[1] == session and time.monotonic() - cached[0] < 240:
-            return jsonify(cached[2])
-        frame = _require_session_data(_download_daily_history(symbol, "1y"), symbol, session)
-        if frame.empty or not {"Open", "High", "Low", "Close", "Volume"}.issubset(frame.columns):
-            raise ValueError("找不到完整的日線 OHLCV 資料。")
+        frame = _stored_price_history(symbol, session, require_ohlc=True)
+        if frame is None:
+            raise ValueError("資料庫尚無此股票完整的日線資料；等待初掃／複核保存後即可查看。")
         frame = frame.loc[:session.isoformat()].dropna(subset=["Close"]).copy()
         close = frame["Close"]
         macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
@@ -653,9 +619,10 @@ def stock_detail(symbol):
             if a["macd"] >= 0 > b["macd"]:
                 events.append({"kind": "negative", "label": "MACD 正轉負", "date": b["date"]})
         result = {"symbol": symbol, "date": points[-1]["date"] if points else "", "points": points, "events": list(reversed(events))}
-        DETAIL_CACHE[symbol] = (time.monotonic(), session, result)
         return jsonify(result)
     except Exception as exc:
+        if isinstance(exc, ValueError) and str(exc).startswith("資料庫尚無此股票"):
+            return jsonify({"error": str(exc)}), 404
         return jsonify({"error": market_error(exc)}), 400
 
 

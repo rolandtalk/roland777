@@ -57,6 +57,12 @@ def init_schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS market_bars (
         symbol TEXT NOT NULL, day TEXT NOT NULL, close REAL NOT NULL, volume REAL NOT NULL,
         PRIMARY KEY(symbol,day))""")
+    # Keep old market snapshots readable while adding the OHLC required for
+    # database-backed candlestick charts.
+    bar_columns = {row[1] for row in db.execute("PRAGMA table_info(market_bars)")}
+    for column in ("open", "high", "low"):
+        if column not in bar_columns:
+            db.execute(f"ALTER TABLE market_bars ADD COLUMN {column} REAL")
     db.execute("""CREATE TABLE IF NOT EXISTS market_universe_lists (
         list_key TEXT NOT NULL, symbol TEXT NOT NULL, position INTEGER NOT NULL,
         updated_at TEXT NOT NULL, read_at TEXT, confirmed_at TEXT,
@@ -189,12 +195,12 @@ def _extend_confirmed_history(db_path, symbol, fresh, published_count):
     if len(fresh) < 2 or not 35 <= published_count <= PRICE_WINDOW:
         return fresh
     with _db(db_path, readonly=True) as db:
-        previous = db.execute("""SELECT day,close,volume FROM market_bars WHERE symbol=? AND day<=?
+        previous = db.execute("""SELECT day,open,high,low,close,volume FROM market_bars WHERE symbol=? AND day<=?
                                  ORDER BY day DESC LIMIT ?""",
                               (symbol, fresh.index[-1].date().isoformat(), published_count)).fetchall()
     if len(previous) != published_count:
         return fresh
-    stored = pd.DataFrame.from_records(previous[::-1], columns=["day", "Close", "Volume"])
+    stored = pd.DataFrame.from_records(previous[::-1], columns=["day", "Open", "High", "Low", "Close", "Volume"])
     stored.index = pd.to_datetime(stored.pop("day"))
     overlap = stored.loc[stored.index.intersection(fresh.index)]
     if overlap.empty or not np.allclose(
@@ -261,14 +267,23 @@ def _cached_history_count(db_path, symbol, session):
     with _db(db_path, readonly=True) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_bars'").fetchone():
             return 0
-        count = db.execute("SELECT COUNT(*) FROM market_bars WHERE symbol=? AND day<=?",
-                           (symbol, session.isoformat())).fetchone()[0]
-    return min(count, PRICE_WINDOW)
+        rows = db.execute("SELECT open,high,low FROM market_bars WHERE symbol=? AND day<=? "
+                          "ORDER BY day DESC LIMIT ?",
+                          (symbol, session.isoformat(), PRICE_WINDOW)).fetchall()
+    count = 0
+    for row in rows:
+        if any(row[column] is None for column in ("open", "high", "low")):
+            break
+        count += 1
+    return count
 
 def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
     if frame is None or not {"Close", "Volume"}.issubset(frame.columns):
         raise ValueError("無可用日線")
-    data = frame[["Close", "Volume"]].apply(pd.to_numeric, errors="coerce").copy()
+    columns = [column for column in ("Open", "High", "Low", "Close", "Volume") if column in frame.columns]
+    if not {"Close", "Volume"}.issubset(columns):
+        raise ValueError("無可用日線")
+    data = frame[columns].apply(pd.to_numeric, errors="coerce").copy()
     # Daily labels are exchange-local trading dates. Do not convert midnight to a different timezone.
     dates = pd.DatetimeIndex(data.index).tz_localize(None).normalize()
     data.index = dates
@@ -327,9 +342,14 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
         row["stored_history_bars"] = len(data) - fresh_count
     if any(not math.isfinite(value) for value in row.values() if isinstance(value, float)):
         raise ValueError("無法計算有限的行情指標")
-    bars = [(symbol, index.date().isoformat(), float(price), float(turnover))
-            for index, price, turnover in data.tail(PRICE_WINDOW).itertuples()
-            if pd.notna(turnover) and turnover >= 0]
+    bars = []
+    for index, values in data.tail(PRICE_WINDOW).iterrows():
+        turnover = values["Volume"]
+        if pd.isna(turnover) or turnover < 0:
+            continue
+        ohlc = [float(values[column]) if column in data and pd.notna(values[column]) else None
+                for column in ("Open", "High", "Low")]
+        bars.append((symbol, index.date().isoformat(), *ohlc, float(values["Close"]), float(turnover)))
     return row, bars
 
 def _download_results(symbols, session, download, *, db_path, published_rows):
@@ -355,10 +375,12 @@ def _download_results(symbols, session, download, *, db_path, published_rows):
                 try:
                     # Retry the provider for full history before considering the stored prefix.
                     published = published_rows.get(symbol, {})
-                    if not published.get("bar_count"):
-                        published = {"bar_count": cached_counts.get(symbol, 0)}
+                    # Only extend with a stored prefix when that prefix already
+                    # contains complete OHLC bars suitable for detail charts.
+                    published_count = min(int(published.get("bar_count") or PRICE_WINDOW),
+                                           cached_counts.get(symbol, 0))
                     row, history = _calculate(symbol, _symbol_frame(frame, symbol, len(batch)), session,
-                                              db_path=db_path, published_count=published.get("bar_count", 0))
+                                              db_path=db_path, published_count=published_count)
                 except ValueError as exc:
                     reason = str(exc) if str(exc).startswith(("無", "缺少", "日線", "價格")) else "無法讀取日線資料"
                     if reason != "無可用日線" or symbol not in missing:
@@ -413,6 +435,15 @@ def _run_locked(db_path, session, phase, loader, download):
             groups = _load_groups(loader)
             save_sheet_lists(db_path, groups, read_at=attempt_started)
         targets = list(dict.fromkeys(s for symbols in groups.values() for s in symbols))
+        # Include browser-specific holdings in the shared scan pass so their
+        # prices, signals, and history are available from SQLite intraday.
+        with _db(db_path) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_holdings'").fetchone():
+                personal_symbols = [row[0] for row in db.execute(
+                    "SELECT DISTINCT symbol FROM user_holdings ORDER BY symbol").fetchall()]
+            else:
+                personal_symbols = []
+        targets = list(dict.fromkeys([*targets, *personal_symbols]))
         with _db(db_path) as db:
             db.execute("UPDATE market_scan_attempts SET target_count=?, result_count=? WHERE id=?",
                        (len(targets), len(rows), attempt))
@@ -442,9 +473,13 @@ def _run_locked(db_path, session, phase, loader, download):
         finished = _now()
         unavailable = {s: reason for s, reason in missing.items() if s not in rows}
         with _db(db_path) as db:
-            db.executemany("""INSERT INTO market_bars(symbol,day,close,volume) VALUES(?,?,?,?)
-                            ON CONFLICT(symbol,day) DO UPDATE SET close=excluded.close,volume=excluded.volume
-                            WHERE market_bars.close != excluded.close OR market_bars.volume != excluded.volume""", bars)
+            db.executemany("""INSERT INTO market_bars(symbol,day,open,high,low,close,volume)
+                            VALUES(?,?,?,?,?,?,?)
+                            ON CONFLICT(symbol,day) DO UPDATE SET open=excluded.open,high=excluded.high,
+                            low=excluded.low,close=excluded.close,volume=excluded.volume
+                            WHERE market_bars.open IS NOT excluded.open OR market_bars.high IS NOT excluded.high
+                               OR market_bars.low IS NOT excluded.low OR market_bars.close != excluded.close
+                               OR market_bars.volume != excluded.volume""", bars)
             db.execute("""INSERT INTO daily_market_scans(session_date,published_at,members,results,missing)
                         VALUES(?,?,?,?,?) ON CONFLICT(session_date) DO UPDATE SET
                         published_at=excluded.published_at,results=excluded.results,missing=excluded.missing""",
@@ -502,6 +537,11 @@ def read_scan(db_path, group="all", as_of=None):
     if not saved:
         return dict(status="pending", error="此交易日尚無已發布的掃描結果。", rows=[], latest_attempt=latest_attempt)
     groups, results, missing_reasons = (json.loads(saved[k]) for k in ("members", "results", "missing"))
+    # The energy roster is maintained in code. Older published snapshots may
+    # still contain the retired energy-sector list, so present the current
+    # AI-power roster even before the next scheduled market scan refreshes it.
+    from market_universe import AI_POWER_SYMBOLS
+    groups["energy"] = AI_POWER_SYMBOLS.copy()
     # Normalize persisted rows so opposite directions cannot be selected together.
     for row in results.values():
         _normalize_recent_signals(row)

@@ -72,7 +72,12 @@ def sync(source_path, destination_path, *, include_bars=True):
         tables = MARKET_TABLES if include_bars else tuple(table for table in MARKET_TABLES if table != "market_bars")
         for table in tables:
             db.execute(f"DELETE FROM main.{table}")
-            db.execute(f"INSERT INTO main.{table} SELECT * FROM incoming.{table}")
+            main_columns = {row[1] for row in db.execute(f"PRAGMA main.table_info({table})")}
+            incoming_columns = {row[1] for row in db.execute(f"PRAGMA incoming.table_info({table})")}
+            columns = [row[1] for row in db.execute(f"PRAGMA main.table_info({table})")
+                       if row[1] in incoming_columns and row[1] in main_columns]
+            names = ",".join(f'"{column}"' for column in columns)
+            db.execute(f"INSERT INTO main.{table} ({names}) SELECT {names} FROM incoming.{table}")
         db.commit()
         return {"imported": True, "reason": reason, "source": source, "previous": destination}
 
@@ -84,20 +89,23 @@ def sync_market_bars(source_path, destination_path):
     if not source_path.is_file():
         raise FileNotFoundError(source_path)
     with sqlite3.connect(destination_path, timeout=60, uri=True) as db:
+        market_scan_store.init_schema(db)
         db.execute("ATTACH DATABASE ? AS incoming", (source_path.as_uri() + "?mode=ro&immutable=1",))
         source_count = db.execute("SELECT COUNT(*) FROM incoming.market_bars").fetchone()[0]
         destination_count = db.execute("SELECT COUNT(*) FROM main.market_bars").fetchone()[0]
-        if source_count <= destination_count:
-            return {"imported": False, "source_count": source_count,
-                    "destination_count": destination_count, "changed": 0}
         db.execute("BEGIN IMMEDIATE")
         before = db.total_changes
-        db.execute("""INSERT INTO main.market_bars(symbol,day,close,volume)
-                      SELECT symbol,day,close,volume FROM incoming.market_bars WHERE 1
-                      ON CONFLICT(symbol,day) DO UPDATE SET
-                        close=excluded.close,volume=excluded.volume
-                      WHERE main.market_bars.close != excluded.close
-                         OR main.market_bars.volume != excluded.volume""")
+        main_columns = {row[1] for row in db.execute("PRAGMA main.table_info(market_bars)")}
+        incoming_columns = {row[1] for row in db.execute("PRAGMA incoming.table_info(market_bars)")}
+        columns = [row[1] for row in db.execute("PRAGMA main.table_info(market_bars)")
+                   if row[1] in incoming_columns and row[1] in main_columns]
+        names = ",".join(f'"{column}"' for column in columns)
+        updates = [column for column in columns if column not in ("symbol", "day")]
+        assignments = ",".join(f'"{column}"=excluded."{column}"' for column in updates)
+        changed = " OR ".join(f'main.market_bars."{column}" IS NOT excluded."{column}"'
+                              for column in updates)
+        db.execute(f"INSERT INTO main.market_bars ({names}) SELECT {names} FROM incoming.market_bars "
+                   f"WHERE 1 ON CONFLICT(symbol,day) DO UPDATE SET {assignments} WHERE {changed}")
         changed = db.total_changes - before
         db.commit()
         return {"imported": True, "source_count": source_count,
