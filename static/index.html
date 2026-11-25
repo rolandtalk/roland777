@@ -387,6 +387,7 @@
       const day = attempt.as_of || '';
       const phase = attempt.phase === 'confirmation' ? '複核' : '初掃';
       if (attempt.status === 'failed') return `${day} ${phase}未取得足夠行情。${snapshot ? '目前顯示最近一次發布的結果。' : ''}`;
+      if (attempt.status === 'partial') return `${day} ${phase}未取得新行情，已保留初掃資料並安排重試。`;
       if (attempt.status === 'running') return `${day} ${phase}進行中。${snapshot ? '完成後會發布新結果。' : ''}`;
       return '';
     }
