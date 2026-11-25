@@ -2,8 +2,9 @@
 Description=Check for preliminary and confirmation US market scans
 
 [Timer]
-# Regular sessions run at 16:20 and 17:00 ET; half days at 13:20 and 14:00 ET.
-OnCalendar=*-*-* *:00,20:00 America/New_York
+# Check every five minutes so long scans are followed promptly by confirmation.
+# The scheduler starts each phase only after its exchange-calendar due time.
+OnCalendar=*-*-* *:0/5:00 America/New_York
 OnStartupSec=1min
 Persistent=true
 AccuracySec=1s
