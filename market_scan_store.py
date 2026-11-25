@@ -124,7 +124,14 @@ def needs_scheduled_scan(db_path, session_date, *, phase="preliminary", max_part
         raise ValueError("未知的掃描階段。")
     latest = latest_completed_session(db_path)
     if latest != session_date:
-        return latest is None or latest < session_date
+        if latest is not None and latest > session_date:
+            return False
+        if not Path(db_path).is_file():
+            return True
+        with _db(db_path, readonly=True) as db:
+            attempted = db.execute("SELECT COUNT(*) FROM market_scan_attempts WHERE session_date=?",
+                                   (session_date.isoformat(),)).fetchone()[0]
+        return attempted <= max_partial_retries
     day = session_date.isoformat()
     with _db(db_path, readonly=True) as db:
         db.execute("BEGIN")
@@ -363,14 +370,6 @@ def _download_results(symbols, session, download, *, db_path, published_rows):
         pending = list(missing)
     return rows, bars, missing
 
-def _coverage_failure(groups, rows):
-    benchmark = groups["sp500"]
-    available = sum(symbol in rows for symbol in benchmark)
-    if available < math.ceil(0.90 * len(benchmark)):
-        return f"當日行情覆蓋不足：S&P 500 {available}/{len(benchmark)}"
-    return None
-
-
 def run_scan(db_path, session_date, *, phase="preliminary", load_universe=None, download=None):
     """Publish one session; the first confirmation re-fetches the entire initial roster."""
     if type(session_date) is not date:
@@ -424,12 +423,22 @@ def _run_locked(db_path, session, phase, loader, download):
         fresh, bars, missing = _download_results(requested, session, download, db_path=db_path,
                                                 published_rows=rows if phase == "confirmation" else {})
         if phase == "confirmation" and not fresh:
-            raise ScanUnavailable("確認掃描未取得新的行情。")
+            # Keep the already-published preliminary snapshot visible and retry
+            # the confirmation later. A provider miss for one or every symbol
+            # must not turn good preliminary quotes into a failed publication.
+            retry_symbols = list(missing) or list(requested)
+            finished = _now()
+            message = "複核未取得新行情；保留初掃資料，稍後重試。"
+            with _db(db_path) as db:
+                db.execute("UPDATE market_scan_confirmations SET pending=? WHERE session_date=?",
+                           (json.dumps(retry_symbols), day))
+                db.execute("""UPDATE market_scan_attempts SET status='partial',finished_at=?,result_count=?,error=?,missing=?
+                            WHERE id=?""", (finished, len(rows), message, json.dumps(missing), attempt))
+            return dict(status="partial", phase=phase, as_of=day, count=len(rows), target_count=len(targets),
+                        missing_count=len(missing), confirmation_pending_count=len(retry_symbols))
         rows.update(fresh)
-        coverage = set(targets) - missing.keys() if phase == "confirmation" else rows
-        failure = _coverage_failure(groups, coverage)
-        if failure:
-            raise ScanUnavailable(failure)
+        if not rows:
+            raise ScanUnavailable("初掃尚未取得任何有效行情；保留上一交易日資料並稍後重試。")
         finished = _now()
         unavailable = {s: reason for s, reason in missing.items() if s not in rows}
         with _db(db_path) as db:
