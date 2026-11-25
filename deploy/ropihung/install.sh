@@ -19,3 +19,4 @@ systemctl --user start denny777-deploy.service
 systemctl --user enable denny777.service
 systemctl --user enable --now denny777-deploy.timer
 systemctl --user enable --now denny777-market-scan.timer
+systemctl --user restart denny777-market-scan.timer
