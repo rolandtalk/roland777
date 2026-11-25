@@ -36,6 +36,16 @@ link_to() {
     ln -sfnT "$target" "$store/.$name.next"
     mv -Tf "$store/.$name.next" "$store/$name"
 }
+sync_market_scan_timer() {
+    local source="$release/deploy/ropihung/denny777-market-scan.timer"
+    local target="$HOME/.config/systemd/user/denny777-market-scan.timer"
+    if [[ -f "$source" && ! -L "$source" ]] && ! cmp -s "$source" "$target"; then
+        install -D -m 0600 "$source" "$target"
+        systemctl --user daemon-reload
+        systemctl --user restart denny777-market-scan.timer
+    fi
+}
+sync_market_scan_timer
 if [[ "$active" == "$release" ]] && healthy "$sha"; then exit 0; fi
 
 stage=""
@@ -68,6 +78,7 @@ if [[ ! -d "$release" ]]; then
     "$box" check "$stage" "$sha"
     mv -T "$stage" "$release"
     stage=""
+    sync_market_scan_timer
 fi
 if [[ -f "$store/data/portfolio.db" && "$active" != "$release" ]]; then
     snapshot=$(mktemp "$store/backups/.candidate-XXXXXXXX")
