@@ -222,6 +222,51 @@ def holding_dict(row):
     return {"symbol": row["symbol"], "shares": row["shares"], "cost": row["cost"]}
 
 
+def _stored_macd_history(symbol, session):
+    """Use the scheduled scan's confirmed close series before querying Yahoo."""
+    with connect() as db:
+        rows = db.execute(
+            "SELECT day,close FROM market_bars WHERE symbol=? AND day<=? ORDER BY day DESC LIMIT 260",
+            (symbol, session.isoformat()),
+        ).fetchall()
+    if not rows or rows[0]["day"] != session.isoformat():
+        return None
+    days = [row["day"] for row in reversed(rows)]
+    close = pd.Series(
+        [float(row["close"]) for row in reversed(rows)],
+        index=pd.to_datetime(days),
+        dtype="float64",
+    )
+    if len(close) < 35:
+        return None
+    macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
+    signal = macd.ewm(span=9, adjust=False).mean()
+    return pd.DataFrame({"close": close, "macd": macd, "signal": signal}).dropna()
+
+
+def _download_daily_history(symbol, period):
+    """Use the same batch-download path as the scheduled scan, then normalize columns."""
+    frame = yf.download(
+        symbol, period=period, interval="1d", auto_adjust=True,
+        group_by="ticker", threads=False, progress=False, timeout=25,
+        multi_level_index=True,
+    )
+    if frame is None or frame.empty:
+        return pd.DataFrame()
+    return market_scan_store._symbol_frame(frame, symbol, 1)
+
+
+def _require_session_data(frame, symbol, session):
+    if frame is None or frame.empty:
+        raise ValueError(f"{symbol} 尚未取得 {session.isoformat()} 的收盤行情。")
+    dates = pd.DatetimeIndex(frame.index).tz_localize(None).normalize()
+    if dates[-1].date() != session:
+        raise ValueError(f"{symbol} 尚未取得 {session.isoformat()} 的收盤行情；來源最新日期為 {dates[-1].date().isoformat()}。")
+    frame = frame.copy()
+    frame.index = dates
+    return frame
+
+
 @app.after_request
 def private_response_headers(response):
     if request.path.startswith(("/api/", "/manage")) or request.path == "/healthz":
@@ -433,8 +478,12 @@ def fetch_macd(symbol):
     cached = PRICE_CACHE.get(symbol)
     if cached and cached[1] == session and time.monotonic() - cached[0] < 240:
         return cached[2]
-    frame = yf.Ticker(symbol).history(period="1y", interval="1d", auto_adjust=True)
-    if frame.empty or "Close" not in frame:
+    frame = _stored_macd_history(symbol, session)
+    if frame is not None:
+        PRICE_CACHE[symbol] = (time.monotonic(), session, frame)
+        return frame
+    frame = _require_session_data(_download_daily_history(symbol, "1y"), symbol, session)
+    if "Close" not in frame:
         raise ValueError("找不到價格資料，請確認代號。")
     close = frame.loc[:session.isoformat(), "Close"].dropna()
     if len(close) < 35:
@@ -444,7 +493,6 @@ def fetch_macd(symbol):
     values = pd.DataFrame({"close": close, "macd": macd, "signal": signal}).dropna()
     PRICE_CACHE[symbol] = (time.monotonic(), session, values)
     return values
-
 
 @app.get("/api/market-scan")
 @app.get("/api/market-scan/latest")
@@ -565,7 +613,7 @@ def stock_detail(symbol):
         cached = DETAIL_CACHE.get(symbol)
         if cached and cached[1] == session and time.monotonic() - cached[0] < 240:
             return jsonify(cached[2])
-        frame = yf.Ticker(symbol).history(period="1y", interval="1d", auto_adjust=True)
+        frame = _require_session_data(_download_daily_history(symbol, "1y"), symbol, session)
         if frame.empty or not {"Open", "High", "Low", "Close", "Volume"}.issubset(frame.columns):
             raise ValueError("找不到完整的日線 OHLCV 資料。")
         frame = frame.loc[:session.isoformat()].dropna(subset=["Close"]).copy()
