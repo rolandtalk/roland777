@@ -13,6 +13,7 @@ import yfinance as yf
 MARKET_LISTS_CSV = "https://docs.google.com/spreadsheets/d/1miH6Rv7AS0xI8bxM-9X-kHTErM3SuPmx-55xh4-nj28/export?format=csv&gid=0"
 SP500_PAGE = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SP500_MIRROR = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
+MIDCAP400_PAGE = "https://en.wikipedia.org/wiki/List_of_S%26P_400_companies"
 DOW_PAGE = "https://en.wikipedia.org/wiki/List_of_Dow_Jones_Industrial_Average_companies"
 NASDAQ_LIST = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
 RUSSELL2000_HOLDINGS = "https://www.ishares.com/us/products/239710/ishares-russell-2000-etf/latest-holdings.csv"
@@ -82,6 +83,31 @@ def sp500_symbols():
         logging.warning("S&P 500 constituent table unavailable (%s); trying CSV mirror", exc)
         rows = csv.DictReader(io.StringIO(fetch_text(SP500_MIRROR)))
         return validate_sp500(row["Symbol"] for row in rows)
+
+
+def midcap400_symbols():
+    """Return current S&P MidCap 400 constituents from the component table."""
+    page = fetch_text(MIDCAP400_PAGE)
+    table = re.search(r'<table\b[^>]*\bid="constituents"[^>]*>(.*?)</table>', page, re.S)
+    if not table:
+        # Wikipedia's S&P 400 page uses a different table id than its S&P 500 page.
+        table = re.search(r'<table\b[^>]*\bclass="[^\"]*wikitable[^\"]*"[^>]*>(.*?)</table>', page, re.S)
+    if not table:
+        raise ValueError("找不到 S&P MidCap 400 成分表")
+    symbols = []
+    for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", table[1], re.S):
+        cells = re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", row, re.S)
+        if not cells:
+            continue
+        ticker = html.unescape(re.sub(r"<[^>]+>", "", cells[0])).strip()
+        if ticker.casefold() in {"symbol", "ticker"}:
+            continue
+        if ticker:
+            symbols.append(yahoo_symbol(ticker))
+    members = list(dict.fromkeys(symbols))
+    if not 380 <= len(members) <= 410:
+        raise ValueError(f"S&P MidCap 400 成分清單取得 {len(members)} 檔，數量超出預期")
+    return members
 
 
 def dow_symbols():
@@ -168,6 +194,7 @@ def load_universe():
     return {
         "nasdaq": nasdaq_symbols(sp500),
         "sp500": sp500,
+        "midcap400": midcap400_symbols(),
         "dow": dow_symbols(),
         "russell2000": russell2000_symbols(),
         "healthcare": ranked_stocks("sector", ["Healthcare"], 50),
