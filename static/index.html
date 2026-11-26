@@ -147,7 +147,7 @@
     <section class="hero"><div><h2>美股買賣訊號觀察站</h2><p>追蹤 MACD 零軸翻轉與交叉訊號，價格採日線收盤資料。</p><div class="status"><i class="dot"></i><span id="status">正在載入…</span></div></div><div class="badge">日線 MACD（12, 26, 9）</div></section>
     <div class="grid"><main>
       <section class="panel" id="market-scan" aria-labelledby="marketTitle">
-        <div class="panelhead"><div><h2 id="marketTitle">美股訊號掃描</h2><span class="sub">所有期間按交易日計 · 每日收盤訊號 · 近 5 個交易日最高量是否逾此前 60 個交易日均量的 1.5 倍</span></div></div>
+        <div class="panelhead"><div><h2 id="marketTitle">美股訊號掃描</h2><span class="sub">所有期間按交易日計 · 每日收盤訊號 · 近 5 日最高量是否逾此前 60 日（扣除最高及次高量）均量的 1.5 倍</span></div></div>
         <div class="groupbar">
           <label class="sub" for="marketGroup">股票區塊</label>
           <select id="marketGroup">
@@ -181,7 +181,7 @@
               <th><button data-sort="positive" title="近 3 個交易日內的 MACD 負轉正日期，無訊號留白">轉正</button></th>
               <th><button data-sort="negative" title="近 3 個交易日內的 MACD 正轉負日期，無訊號留白">轉負</button></th>
               <th><button data-sort="death" title="近 3 個交易日內的死亡交叉日期，無訊號留白">死叉</button></th>
-              <th><button data-sort="spike_date" title="僅顯示最近 5 個交易日最高量逾此前 60 個交易日均量 1.5 倍的日期">爆量</button></th>
+              <th><button data-sort="spike_date" title="僅顯示最近 5 日最高量逾此前 60 日（扣除最高及次高量）均量 1.5 倍的日期">爆量</button></th>
             </tr></thead>
             <tbody id="marketRows"></tbody>
           </table>

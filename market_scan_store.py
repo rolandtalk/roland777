@@ -324,9 +324,11 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
         days = recent.index[recent]
         events[kind] = days[-1].date().isoformat() if len(days) else ""
     _normalize_recent_signals(events)
-    # Compare the highest-volume day in the latest five sessions with the prior 60-session average.
-    baseline_volume = (float(volume.iloc[-required_volume_bars:-VOLUME_WINDOW].mean())
-                       if len(volume) >= required_volume_bars else 0.0)
+    # Compare the highest-volume day in the latest five sessions with a trimmed
+    # prior-60-session mean, excluding the two largest baseline volumes.
+    baseline = volume.iloc[-required_volume_bars:-VOLUME_WINDOW] if len(volume) >= required_volume_bars else None
+    baseline_volume = (float(baseline.nlargest(VOLUME_BASELINE_WINDOW - 2).mean())
+                       if baseline is not None and len(baseline) == VOLUME_BASELINE_WINDOW else 0.0)
     last_volume = float(volume.iloc[-1])
     recent_volumes = volume.iloc[-VOLUME_WINDOW:]
     highest_volume_date = recent_volumes.idxmax()

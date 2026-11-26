@@ -42,9 +42,9 @@ def recompute(db_path=DB_PATH):
                     row["spike"] = False
                     row["spike_dates"] = []
                     continue
-                baseline = [float(bar["volume"]) for bar in bars[:BASELINE_DAYS]]
+                baseline = sorted((float(bar["volume"]) for bar in bars[:BASELINE_DAYS]), reverse=True)[2:]
                 recent = bars[BASELINE_DAYS:]
-                baseline_volume = sum(baseline) / BASELINE_DAYS
+                baseline_volume = sum(baseline) / len(baseline)
                 highest = max(recent, key=lambda bar: float(bar["volume"]))
                 highest_volume = float(highest["volume"])
                 spike = baseline_volume > 0 and highest_volume > 1.5 * baseline_volume
