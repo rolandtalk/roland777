@@ -40,9 +40,26 @@ def run_if_due(db_path: Path, now: datetime):
     return run_scan(db_path, target, phase=phase)
 
 
+def refresh_market_caps_if_stale(db_path: Path, now: datetime):
+    """Keep the >= $10B market-cap roster fresh; failures never block the price scan."""
+    from market_scan_store import market_caps_stale, refresh_market_caps
+
+    if not market_caps_stale(db_path, now):
+        return None
+    try:
+        return refresh_market_caps(db_path)
+    except Exception as exc:  # provider hiccups are retried on the next timer tick
+        print(f"Market cap refresh failed: {type(exc).__name__}: {exc}", flush=True)
+        return None
+
+
 if __name__ == "__main__":
     db_path = Path(os.environ.get("DENNY888_DB_PATH") or Path(__file__).with_name("portfolio.db"))
-    result = run_if_due(db_path, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    refreshed = refresh_market_caps_if_stale(db_path, now)
+    if refreshed is not None:
+        print(f"Market caps refreshed ({refreshed} symbols >= $10B)", flush=True)
+    result = run_if_due(db_path, now)
     if result is not None:
         print(f"Market scan {result['as_of']} {result['phase']} {result['status']} "
               f"({result['count']}/{result['target_count']} symbols)", flush=True)

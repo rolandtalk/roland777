@@ -4,19 +4,19 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101b2d"><meta name="description" content="美股持股與 MACD 訊號追蹤">
   <meta name="apple-mobile-web-app-title" content="美股雷達站">
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://denny777.usdollar.win/">
+  <meta property="og:url" content="https://roland777.usdollar.win/">
   <meta property="og:title" content="美股雷達站">
-  <meta property="og:image" content="https://denny777.usdollar.win/icons/denny777-512.png">
+  <meta property="og:image" content="https://roland777.usdollar.win/icons/roland777-512.png">
   <meta property="og:image:width" content="512">
   <meta property="og:image:height" content="512">
   <meta property="og:image:alt" content="美股雷達站股票訊號圖示">
   <meta name="twitter:card" content="summary">
-  <meta name="twitter:image" content="https://denny777.usdollar.win/icons/denny777-512.png">
-  <link rel="manifest" href="/manifest.webmanifest?v=3">
-  <link rel="icon" type="image/png" sizes="512x512" href="/icons/denny777-512.png">
-  <link rel="icon" type="image/x-icon" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256" href="/favicon.ico?v=3">
+  <meta name="twitter:image" content="https://roland777.usdollar.win/icons/roland777-512.png">
+  <link rel="manifest" href="/manifest.webmanifest?v=4">
+  <link rel="icon" type="image/png" sizes="512x512" href="/icons/roland777-512.png?v=2">
+  <link rel="icon" type="image/x-icon" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256" href="/favicon.ico?v=4">
   <title>美股雷達站</title>
   <style>
     :root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--panel2:#17243a;--line:#26344b;--muted:#91a0b8;--text:#eef3fb;--blue:#78a9ff;--green:#48d4a0;--red:#ff6c7c;--gold:#ffc66d}
@@ -51,6 +51,12 @@
     @keyframes scan-fade { 0%,100% { opacity:1; } 50% { opacity:.35; } }
     @media (prefers-reduced-motion:reduce) { .scan-no-match { animation:none; } }
     [hidden]{display:none!important}
+    .cap-toggle{display:inline-flex;align-items:center;gap:7px;padding:4px 10px 4px 5px;min-height:28px;border-radius:99px;font-size:12px;font-weight:700;color:var(--muted);white-space:nowrap}
+    .cap-toggle i{position:relative;width:28px;height:16px;border-radius:99px;background:#2a3a54;transition:background .18s}
+    .cap-toggle i:after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#91a0b8;transition:transform .18s,background .18s}
+    .cap-toggle[aria-checked="true"]{color:#1a1204;background:linear-gradient(135deg,#f7d774,#d4a017);border-color:#e8bf4a}
+    .cap-toggle[aria-checked="true"] i{background:#5a4204}
+    .cap-toggle[aria-checked="true"] i:after{transform:translateX(12px);background:#fff3c4}
     .title-row { display:flex; align-items:center; gap:10px; }
     .remark-trigger { padding:3px 10px; min-height:30px; font-size:13px; font-weight:650; color:var(--blue); }
     .remark-dialog { width:min(400px, calc(100% - 32px)); max-height:85vh; padding:0; border:1px solid var(--line); border-radius:16px; background:var(--panel); color:var(--text); box-shadow:0 20px 64px #0008; }
@@ -102,7 +108,7 @@
   <div class="wrap">
     <header class="top">
       <div class="brand">
-        <img class="mark" src="/icons/denny777-192.png" width="42" height="42" alt="">
+        <img class="mark" src="/icons/roland777-192.png" width="42" height="42" alt="">
         <div>
           <div class="eyebrow">美股 MACD 持股提醒</div>
           <div class="title-row">
@@ -120,8 +126,8 @@
           <form method="dialog"><button class="remark-close" aria-label="關閉備註" type="submit">×</button></form>
         </div>
         <dl class="remark-links">
-          <div><dt>GitHub repo</dt><dd><a href="https://github.com/dennyroland/Denny777" target="_blank" rel="noopener noreferrer">dennyroland/Denny777</a></dd></div>
-          <div><dt>正式網址</dt><dd><a href="https://denny777.usdollar.win/" target="_blank" rel="noopener noreferrer">denny777.usdollar.win</a></dd></div>
+          <div><dt>GitHub repo</dt><dd><a href="https://github.com/rolandtalk/roland777" target="_blank" rel="noopener noreferrer">rolandtalk/roland777</a></dd></div>
+          <div><dt>正式網址</dt><dd><a href="https://roland777.usdollar.win/" target="_blank" rel="noopener noreferrer">roland777.usdollar.win</a></dd></div>
           <div><dt>股票觀察清單</dt><dd><a href="https://docs.google.com/spreadsheets/d/1miH6Rv7AS0xI8bxM-9X-kHTErM3SuPmx-55xh4-nj28/edit?usp=sharing" target="_blank" rel="noopener noreferrer">股票與 ETF 觀察清單（Google Sheet）</a></dd></div>
           <div><dt>日線行情資料</dt><dd>正式站透過 <a href="https://ranaroussi.github.io/yfinance/" target="_blank" rel="noopener noreferrer">yfinance</a> 取得 <a href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">Yahoo Finance</a> 行情。</dd></div>
         </dl>
@@ -152,7 +158,7 @@
     <section class="hero"><div><h2>美股買賣訊號觀察站</h2><p>追蹤 MACD 零軸翻轉與交叉訊號，價格採日線收盤資料。</p><div class="status"><i class="dot"></i><span id="status">正在載入…</span></div></div><div class="badge">日線 MACD（12, 26, 9）</div></section>
     <div class="grid"><main>
       <section class="panel" id="market-scan" aria-labelledby="marketTitle">
-        <div class="panelhead"><div><h2 id="marketTitle">美股訊號掃描</h2><span class="sub">所有期間按交易日計 · 每日收盤訊號 · 近 5 日最高量是否逾此前 60 日（扣除最高及次高量）均量的 1.5 倍</span></div></div>
+        <div class="panelhead"><div><div class="title-row"><h2 id="marketTitle">美股訊號掃描</h2><button id="capToggle" class="cap-toggle" type="button" role="switch" aria-checked="false" title="只顯示市值逾 100 億美元的股票"><i aria-hidden="true"></i>Mk Cap &gt;10B</button></div><span class="sub">所有期間按交易日計 · 每日收盤訊號 · 近 5 日最高量是否逾此前 60 日（扣除最高及次高量）均量的 1.5 倍</span></div></div>
         <div class="groupbar">
           <label class="sub" for="marketGroup">股票區塊</label>
           <select id="marketGroup">
@@ -196,7 +202,7 @@
         <details id="scanMissing" hidden><summary></summary><ul></ul></details>
         <p id="scanNotice" class="scanmeta" role="status" hidden></p>
         <button id="scanRetry" type="button" hidden>重新讀取結果</button>
-        <a id="scanProductionLink" href="https://denny777.usdollar.win/#market-scan" hidden>查看正式站的掃描結果</a>
+        <a id="scanProductionLink" href="https://roland777.usdollar.win/#market-scan" hidden>查看正式站的掃描結果</a>
       </section>
       <section class="panel ticker-lookup-panel" aria-labelledby="tickerLookupTitle"><div class="panelhead"><h2 id="tickerLookupTitle">查詢個股</h2><span class="sub">輸入美股代號，開啟價格、圖表與訊號</span></div><form id="tickerLookup" class="ticker-lookup" role="search"><div class="field"><label for="tickerLookupSymbol">股票代號</label><input id="tickerLookupSymbol" type="text" maxlength="20" placeholder="例如 AAPL" autocomplete="off" autocapitalize="characters" required></div><button type="submit">查詢詳細資料</button></form><p id="tickerLookupStatus" class="ticker-lookup-status" role="status" aria-live="polite"></p></section>
       <section class="panel" id="my-portfolio"><div class="panelhead"><div><h2 id="portfolioHeading">我的持股</h2><span class="sub" id="holdingCount">0 檔</span></div><span class="sub">資料庫保存 · 依此瀏覽器區分</span></div>
@@ -218,10 +224,10 @@
       if (event.target === remarkDialog) remarkDialog.close();
     });
     const $=s=>document.querySelector(s), money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n), stockPrice=n=>new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(Number(n)), pct=n=>(n>=0?'+':'')+n.toFixed(2)+'%';let chartData=[],personalSnapshot=null;
-    const marketGroupStorageKey='denny777-market-group';
+    const marketGroupStorageKey='roland777-market-group';
     const savedMarketGroup=localStorage.getItem(marketGroupStorageKey);
     if(savedMarketGroup&&[...$('#marketGroup').options].some(option=>option.value===savedMarketGroup))$('#marketGroup').value=savedMarketGroup;
-    const WATCHLIST_KEY='denny777Watchlist', WATCHLIST_ID_KEY='denny777BrowserId';
+    const WATCHLIST_KEY='roland777Watchlist', WATCHLIST_ID_KEY='roland777BrowserId';
     let watchlistSymbols=[];
     function localWatchlist(){return [...watchlistSymbols]}
     function watchlistId(){let id=localStorage.getItem(WATCHLIST_ID_KEY);if(!id){id=crypto.randomUUID();localStorage.setItem(WATCHLIST_ID_KEY,id)}return id}
@@ -234,6 +240,17 @@
     ];
     let snapshot = null, marketFilter = 'all', marketSort = 'avg_dollar_volume', marketDesc = true, marketPage = 0;
     const NASDAQ_PAGE_SIZE = 500;
+    const CAP_TOGGLE_KEY = 'roland777-large-cap-only';
+    let largeCapOnly = localStorage.getItem(CAP_TOGGLE_KEY) === '1';
+    const capToggle = $('#capToggle');
+    capToggle.setAttribute('aria-checked', String(largeCapOnly));
+    capToggle.addEventListener('click', () => {
+      largeCapOnly = !largeCapOnly;
+      localStorage.setItem(CAP_TOGGLE_KEY, largeCapOnly ? '1' : '0');
+      capToggle.setAttribute('aria-checked', String(largeCapOnly));
+      marketPage = 0;
+      drawMarketRows();
+    });
     let snapshotRequest = 0, snapshotController = null, snapshotSupported = true;
     const marketBody = $('#marketRows'), scanEmpty = $('#scanEmpty'), scanMeta = $('#scanMeta');
     const scanNotice = $('#scanNotice'), scanRetry = $('#scanRetry');
@@ -321,7 +338,9 @@
       if (!snapshot) return;
       const group = $('#marketGroup').value;
       const all = group === 'all';
-      const groupRows = all ? snapshot.rows : snapshot.rows.filter(row => row.groups.includes(group));
+      const capThreshold = snapshot.market_cap_threshold || 10e9;
+      const inGroup = all ? snapshot.rows : snapshot.rows.filter(row => row.groups.includes(group));
+      const groupRows = largeCapOnly ? inGroup.filter(row => Number(row.market_cap) >= capThreshold) : inGroup;
       const coverage = all ? snapshot : snapshot.groups[group];
       showMissingTargets(group);
       const matchingRows = groupRows.filter(row => matchesFilter(row, marketFilter));
@@ -363,9 +382,10 @@
       const pending = new Set(snapshot.confirmation_pending || []);
       marketBody.replaceChildren(...visibleRows.map(row => marketRow(row, confirming && pending.has(row.symbol))));
       const targets = coverage?.target_count;
-      const meta = [`交易日 ${snapshot.as_of}`, `有行情 ${groupRows.length} / ${targets ?? '—'} 檔`];
+      const meta = [`交易日 ${snapshot.as_of}`, `有行情 ${inGroup.length} / ${targets ?? '—'} 檔`];
+      if (largeCapOnly) meta.push(snapshot.market_cap_count ? `市值 >10B ${groupRows.length} 檔` : '市值資料更新中');
       if (confirming) {
-        const confirmed = groupRows.filter(row => !pending.has(row.symbol)).length;
+        const confirmed = inGroup.filter(row => !pending.has(row.symbol)).length;
         meta.push(`收盤複核 ${confirmed} / ${targets ?? '—'} 檔`);
       } else if (snapshot.phase === 'preliminary') {
         meta.push('初掃');
@@ -379,6 +399,8 @@
       scanEmpty.hidden = rows.length > 0;
       if (noMatches) scanEmpty.textContent = DATE_SORT_KEYS.has(marketSort) && matchingRows.length
         ? '此欄位目前沒有符合的日期訊號' : '此篩選目前沒有符合的股票';
+      else if (!rows.length && largeCapOnly && inGroup.length) scanEmpty.textContent = snapshot.market_cap_count
+        ? '此區塊沒有市值逾 100 億美元的股票' : '市值資料尚未更新，請稍後再試或關閉 Mk Cap >10B';
       else if (!rows.length) scanEmpty.textContent = targets === 0 ? '此區塊沒有掃描標的。'
         : `清單已讀入 ${coverage?.target_count ?? targets} 檔代號，目前沒有可用行情；代號列於下方。`;
       for (const button of $('#market-scan').querySelectorAll('[data-sort]')) {
@@ -893,7 +915,7 @@
           for(const item of items){const button=document.createElement('button');button.type='button';button.className='signal-chip';button.dataset.detail=item.symbol;button.title=`${item.symbol} · ${item.date}`;button.innerHTML=`${item.symbol}<small>${item.date.slice(5).replace('-','/')}</small>`;host.append(button)}
         }
     }
-    async function scan(endpoint = publicShared && canEdit ? '/manage/api/scan' : '/api/scan'){try{const result=await api(endpoint,{method:'POST'});for(const a of result.alerts){toast(`${a.symbol}｜${a.label}`);if('serviceWorker'in navigator&&'Notification'in window&&Notification.permission==='granted'){const reg=await navigator.serviceWorker.ready;reg.showNotification(`${a.symbol}｜${a.label}`,{body:`${a.date} · MACD ${a.macd}，訊號 ${a.signal}`,icon:'/icons/denny777-192.png',tag:`${a.symbol}-${a.kind}-${a.date}`})}}if(result.errors.length)$('#formError').textContent=result.errors.map(e=>`${e.symbol}：${e.error}`).join('；');await renderAlerts()}catch(e){$('#status').textContent=`掃描失敗：${e.message}`}}
+    async function scan(endpoint = publicShared && canEdit ? '/manage/api/scan' : '/api/scan'){try{const result=await api(endpoint,{method:'POST'});for(const a of result.alerts){toast(`${a.symbol}｜${a.label}`);if('serviceWorker'in navigator&&'Notification'in window&&Notification.permission==='granted'){const reg=await navigator.serviceWorker.ready;reg.showNotification(`${a.symbol}｜${a.label}`,{body:`${a.date} · MACD ${a.macd}，訊號 ${a.signal}`,icon:'/icons/roland777-192.png',tag:`${a.symbol}-${a.kind}-${a.date}`})}}if(result.errors.length)$('#formError').textContent=result.errors.map(e=>`${e.symbol}：${e.error}`).join('；');await renderAlerts()}catch(e){$('#status').textContent=`掃描失敗：${e.message}`}}
     holdingForm.addEventListener('submit', event => {
       event.preventDefault();
       const holding = {symbol:$('#symbol').value, shares:$('#shares').value, cost:$('#cost').value};

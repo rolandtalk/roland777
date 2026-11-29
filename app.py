@@ -305,9 +305,11 @@ def personal_scan_payload(owner=None, as_of=None, symbols=None):
         except Exception as exc:
             reasons[symbol] = market_error(exc) or "無法讀取日線資料"
     rows = []
+    market_caps = market_scan_store.read_market_caps(DB_PATH)
     for rank, symbol in enumerate(symbols, start=1):
         if symbol in available:
-            rows.append(dict(available[symbol], groups=["my"], group_ranks={"my": rank}))
+            rows.append(dict(available[symbol], groups=["my"], group_ranks={"my": rank},
+                             market_cap=market_caps.get(symbol)))
         else:
             missing.append(dict(symbol=symbol, reason=reasons.get(symbol, "無法讀取日線資料"),
                                 groups=["my"], group_ranks={"my": rank}))
@@ -628,4 +630,4 @@ def stock_detail(symbol):
 
 if __name__ == "__main__":
     init_db()
-    app.run(host="127.0.0.1", port=5002, debug=False)
+    app.run(host="127.0.0.1", port=5005, debug=False)

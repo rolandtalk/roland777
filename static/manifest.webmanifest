@@ -8,8 +8,8 @@
   "theme_color": "#101b2d",
   "lang": "zh-Hant",
   "icons": [
-    {"src":"/icons/denny777-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
-    {"src":"/icons/denny777-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
-    {"src":"/icons/denny777-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+    {"src":"/icons/roland777-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"/icons/roland777-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+    {"src":"/icons/roland777-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
   ]
 }

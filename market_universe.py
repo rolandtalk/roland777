@@ -24,7 +24,7 @@ NON_COMMON_INSTRUMENT = re.compile(
 
 
 def fetch_text(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "Denny777/1.0 (+https://denny777.usdollar.win)"})
+    request = urllib.request.Request(url, headers={"User-Agent": "Roland777/1.0 (+https://roland777.usdollar.win)"})
     with urllib.request.urlopen(request, timeout=25) as response:
         return response.read().decode("utf-8-sig")
 
@@ -186,6 +186,34 @@ def ranked_stocks(field, values, limit):
     if len(members) != limit:
         raise ValueError(f"{', '.join(values)} 僅取得 {len(members)} / {limit} 檔")
     return members
+
+
+LARGE_CAP_THRESHOLD = 10_000_000_000
+
+
+def large_cap_market_caps(threshold=LARGE_CAP_THRESHOLD, page_size=250):
+    """Return {symbol: market cap} for every US-listed equity at or above the threshold."""
+    query = yf.EquityQuery("and", [yf.EquityQuery("eq", ["region", "us"]),
+                                   yf.EquityQuery("gte", ["intradaymarketcap", threshold])])
+    caps, offset, total = {}, 0, None
+    while total is None or offset < total:
+        result = yf.screen(query, offset=offset, size=page_size, sortField="intradaymarketcap", sortAsc=False)
+        quotes = result.get("quotes") or []
+        total = int(result.get("total") or 0)
+        if not quotes:
+            break
+        for item in quotes:
+            cap = item.get("marketCap")
+            try:
+                symbol = yahoo_symbol(item.get("symbol") or "")
+            except ValueError:
+                continue
+            if isinstance(cap, (int, float)) and cap >= threshold:
+                caps[symbol] = float(cap)
+        offset += len(quotes)
+    if len(caps) < 300 or (total and len(caps) < total * 0.9):
+        raise ValueError(f"市值資料僅取得 {len(caps)} / {total} 檔")
+    return caps
 
 
 def load_universe():

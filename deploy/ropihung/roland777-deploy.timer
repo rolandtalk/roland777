@@ -1,5 +1,5 @@
 [Unit]
-Description=Check GitHub for a new denny777 main commit every two minutes
+Description=Check GitHub for a new roland777 main commit every two minutes
 
 [Timer]
 OnBootSec=45s

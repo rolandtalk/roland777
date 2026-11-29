@@ -1,0 +1,11 @@
+[Unit]
+Description=Deploy the latest roland777 main commit
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=ROLAND777_PORT=5005
+EnvironmentFile=-%h/.config/roland777/service.env
+ExecStart=%h/.local/libexec/roland777/deploy.sh
+TimeoutStartSec=30min

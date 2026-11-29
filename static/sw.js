@@ -1,11 +1,11 @@
-const CACHE = 'macd-pwa-v9';
+const CACHE = 'macd-pwa-v10';
 const ASSETS = new Map([
   ['/manifest.webmanifest', 'application/manifest+json'],
   ['/icon.svg', 'image/svg+xml'],
   ['/apple-touch-icon.png', 'image/png'],
-  ['/icons/denny777-192.png', 'image/png'],
-  ['/icons/denny777-512.png', 'image/png'],
-  ['/icons/denny777-maskable-512.png', 'image/png']
+  ['/icons/roland777-192.png', 'image/png'],
+  ['/icons/roland777-512.png', 'image/png'],
+  ['/icons/roland777-maskable-512.png', 'image/png']
 ]);
 
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));

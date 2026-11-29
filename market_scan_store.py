@@ -72,6 +72,54 @@ def init_schema(db):
         db.execute("ALTER TABLE market_universe_lists ADD COLUMN read_at TEXT")
     if "confirmed_at" not in columns:
         db.execute("ALTER TABLE market_universe_lists ADD COLUMN confirmed_at TEXT")
+    # Large-cap roster (market cap >= MARKET_CAP_THRESHOLD) refreshed by the scheduler.
+    db.execute("""CREATE TABLE IF NOT EXISTS market_caps (
+        symbol TEXT PRIMARY KEY, market_cap REAL NOT NULL, updated_at TEXT NOT NULL)""")
+
+
+MARKET_CAP_THRESHOLD = 10_000_000_000
+MARKET_CAP_MAX_AGE = timedelta(hours=20)
+
+
+def market_caps_updated_at(db_path):
+    if not Path(db_path).is_file():
+        return None
+    with _db(db_path, readonly=True) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_caps'").fetchone():
+            return None
+        value = db.execute("SELECT MAX(updated_at) FROM market_caps").fetchone()[0]
+    return datetime.fromisoformat(value) if value else None
+
+
+def market_caps_stale(db_path, now=None):
+    updated = market_caps_updated_at(db_path)
+    return updated is None or (now or datetime.now(timezone.utc)) - updated >= MARKET_CAP_MAX_AGE
+
+
+def refresh_market_caps(db_path, fetch=None):
+    """Replace the stored large-cap roster with a fresh screener result."""
+    if fetch is None:
+        from market_universe import large_cap_market_caps
+        fetch = large_cap_market_caps
+    caps = fetch()
+    if not caps:
+        raise ScanUnavailable("無法取得市值資料。")
+    updated_at = _now()
+    with _db(db_path) as db:
+        init_schema(db)
+        db.execute("DELETE FROM market_caps")
+        db.executemany("INSERT INTO market_caps(symbol,market_cap,updated_at) VALUES(?,?,?)",
+                       [(symbol, float(cap), updated_at) for symbol, cap in caps.items()])
+    return len(caps)
+
+
+def read_market_caps(db_path):
+    if not Path(db_path).is_file():
+        return {}
+    with _db(db_path, readonly=True) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_caps'").fetchone():
+            return {}
+        return {row[0]: row[1] for row in db.execute("SELECT symbol, market_cap FROM market_caps")}
 
 
 def save_sheet_lists(db_path, groups, *, read_at=None):
@@ -528,6 +576,10 @@ def read_scan(db_path, group="all", as_of=None):
                 persisted_lists[key] = [row[0] for row in db.execute(
                     "SELECT symbol FROM market_universe_lists WHERE list_key=? ORDER BY position", (key,)
                 )]
+        market_caps, market_caps_at = {}, None
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_caps'").fetchone():
+            market_caps = {row[0]: row[1] for row in db.execute("SELECT symbol, market_cap FROM market_caps")}
+            market_caps_at = db.execute("SELECT MAX(updated_at) FROM market_caps").fetchone()[0]
     latest_attempt = None
     if attempt:
         confirmation_attempt = attempt_confirmation and attempt["id"] >= attempt_confirmation["first_attempt_id"]
@@ -565,7 +617,8 @@ def read_scan(db_path, group="all", as_of=None):
     for symbol in symbols:
         ranks = membership[symbol]
         if symbol in results:
-            rows.append(dict(results[symbol], groups=list(ranks), group_ranks=ranks))
+            rows.append(dict(results[symbol], groups=list(ranks), group_ranks=ranks,
+                             market_cap=market_caps.get(symbol)))
         else:
             reason = missing_reasons.get(symbol, "尚未有此交易日的掃描行情。")
             missing.append(dict(symbol=symbol, reason=reason, groups=list(ranks), group_ranks=ranks))
@@ -581,4 +634,6 @@ def read_scan(db_path, group="all", as_of=None):
                 target_count=len(symbols), count=len(rows), missing_count=len(missing), missing=missing, rows=rows,
                 volume_threshold=1.5, volume_window=VOLUME_WINDOW,
                 volume_baseline_window=VOLUME_BASELINE_WINDOW,
-                price_window=PRICE_WINDOW, event_window=EVENT_WINDOW)
+                price_window=PRICE_WINDOW, event_window=EVENT_WINDOW,
+                market_cap_threshold=MARKET_CAP_THRESHOLD, market_caps_updated_at=market_caps_at,
+                market_cap_count=len(market_caps))
