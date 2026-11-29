@@ -57,6 +57,13 @@ def refresh_portanahung_if_stale(db_path: Path, now: datetime):
         print(f"Portanahung refresh failed: {type(exc).__name__}: {exc}", flush=True)
         return None
     save_persisted_list(db_path, "portanahung", symbols)
+    try:
+        from market_scan_store import backfill_symbols
+        added = backfill_symbols(db_path, symbols)
+        if added:
+            print(f"Backfilled {added} Portanahung symbols into the latest session", flush=True)
+    except Exception as exc:
+        print(f"Portanahung backfill failed: {type(exc).__name__}: {exc}", flush=True)
     return len(symbols)
 
 

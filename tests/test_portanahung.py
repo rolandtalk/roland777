@@ -34,9 +34,11 @@ class PortanahungTest(unittest.TestCase):
                        ("2026-11-27", "2026-11-27T21:00:00+00:00", json.dumps({"sp500": ["AAPL", "MSFT"]}),
                         json.dumps(results), "{}"))
         now = datetime.now(timezone.utc)
-        with mock.patch("market_universe.portanahung_symbols", return_value=["AAPL", "TMV"]):
+        with mock.patch("market_universe.portanahung_symbols", return_value=["AAPL", "TMV"]), \
+                mock.patch("market_scan_store.backfill_symbols", return_value=0) as backfill:
             self.assertEqual(refresh_portanahung_if_stale(self.path, now), 2)
             self.assertIsNone(refresh_portanahung_if_stale(self.path, now))  # fresh: skipped
+            backfill.assert_called_once_with(self.path, ["AAPL", "TMV"])
         payload = store.read_scan(self.path, "portanahung")
         self.assertEqual([r["symbol"] for r in payload["rows"]], ["AAPL"])
         self.assertEqual([m["symbol"] for m in payload["missing"]], ["TMV"])

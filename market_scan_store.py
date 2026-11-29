@@ -472,6 +472,49 @@ def _download_results(symbols, session, download, *, db_path, published_rows):
         pending = list(missing)
     return rows, bars, missing
 
+UPSERT_BARS_SQL = """INSERT INTO market_bars(symbol,day,open,high,low,close,volume)
+                            VALUES(?,?,?,?,?,?,?)
+                            ON CONFLICT(symbol,day) DO UPDATE SET open=excluded.open,high=excluded.high,
+                            low=excluded.low,close=excluded.close,volume=excluded.volume
+                            WHERE market_bars.open IS NOT excluded.open OR market_bars.high IS NOT excluded.high
+                               OR market_bars.low IS NOT excluded.low OR market_bars.close != excluded.close
+                               OR market_bars.volume != excluded.volume"""
+
+
+def backfill_symbols(db_path, symbols, *, download=None):
+    """Add symbols missing from the latest published session (e.g. new Portanahung holdings)."""
+    session = latest_completed_session(db_path)
+    if session is None:
+        return 0
+    day = session.isoformat()
+    with _db(db_path, readonly=True) as db:
+        saved = db.execute("SELECT results FROM daily_market_scans WHERE session_date=?", (day,)).fetchone()
+    todo = [s for s in dict.fromkeys(symbols) if s not in json.loads(saved["results"])]
+    if not todo:
+        return 0
+    lock_path = str(Path(db_path).resolve()) + ".scan-lock"
+    with closing(sqlite3.connect(lock_path, timeout=0)) as lock:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError:
+            return 0  # a full scan is running; it will pick these symbols up
+        fresh, bars, missing = _download_results(todo, session, download or yf.download,
+                                                 db_path=db_path, published_rows={})
+        with _db(db_path) as db:
+            db.executemany(UPSERT_BARS_SQL, bars)
+            row = db.execute("SELECT results, missing FROM daily_market_scans WHERE session_date=?", (day,)).fetchone()
+            results, reasons = json.loads(row["results"]), json.loads(row["missing"])
+            results.update(fresh)
+            for symbol in fresh:
+                reasons.pop(symbol, None)
+            for symbol, reason in missing.items():
+                if symbol not in results:
+                    reasons[symbol] = reason
+            db.execute("UPDATE daily_market_scans SET results=?, missing=? WHERE session_date=?",
+                       (json.dumps(results, allow_nan=False), json.dumps(reasons), day))
+    return len(fresh)
+
+
 def run_scan(db_path, session_date, *, phase="preliminary", load_universe=None, download=None):
     """Publish one session; the first confirmation re-fetches the entire initial roster."""
     if type(session_date) is not date:
@@ -556,13 +599,7 @@ def _run_locked(db_path, session, phase, loader, download):
         finished = _now()
         unavailable = {s: reason for s, reason in missing.items() if s not in rows}
         with _db(db_path) as db:
-            db.executemany("""INSERT INTO market_bars(symbol,day,open,high,low,close,volume)
-                            VALUES(?,?,?,?,?,?,?)
-                            ON CONFLICT(symbol,day) DO UPDATE SET open=excluded.open,high=excluded.high,
-                            low=excluded.low,close=excluded.close,volume=excluded.volume
-                            WHERE market_bars.open IS NOT excluded.open OR market_bars.high IS NOT excluded.high
-                               OR market_bars.low IS NOT excluded.low OR market_bars.close != excluded.close
-                               OR market_bars.volume != excluded.volume""", bars)
+            db.executemany(UPSERT_BARS_SQL, bars)
             db.execute("""INSERT INTO daily_market_scans(session_date,published_at,members,results,missing)
                         VALUES(?,?,?,?,?) ON CONFLICT(session_date) DO UPDATE SET
                         published_at=excluded.published_at,results=excluded.results,missing=excluded.missing""",
