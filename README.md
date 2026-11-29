@@ -39,7 +39,7 @@ python -m flask --app app run --host 127.0.0.1 --port 5005
 
 「美股訊號掃描」讀取 SQLite 最近發布的交易日結果。每次掃描保存當日名單、逐股結果、行情缺漏及掃描時間。網頁的分類、訊號篩選與欄位排序直接使用這份結果。若上游資料暫時無法發布，網頁繼續顯示上一次成功的日期與結果。
 
-標題旁的「Mk Cap >10B」開關只顯示市值逾 100 億美元的股票（設定保存在瀏覽器）。市值名單由排程透過 Yahoo Finance 篩選器（`region=us`、`intradaymarketcap >= 10B`）每 20 小時更新一次，存於 `market_caps` 表；ETF 沒有市值，開啟開關時不會顯示。
+標題旁的「Mk Cap >10B」開關（預設開啟）只顯示市值逾 100 億美元的股票（設定保存在瀏覽器）。市值名單由排程透過 Yahoo Finance 篩選器（`region=us`、`intradaymarketcap >= 10B`）每 20 小時更新一次，存於 `market_caps` 表；ETF 沒有市值，開啟開關時不會顯示。
 
 本機開發可執行 `python scheduled_market_scan.py`，產生最近已到期的交易日結果。觀察清單及 ETF清單分別讀取同一 Google Sheet 中「美股觀察名單」和「美股ETF名單」欄，共用持股由管理頁維護。
 
