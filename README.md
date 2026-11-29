@@ -1,6 +1,17 @@
-# 美股雷達站
+# 美股雷達站 · Roland777
 
 此 repo 收錄 Flask/PWA 美股掃描器「美股雷達站」，介面包含個人持股、MACD 歷史圖、個股詳情及市場訊號掃描。
+
+正式網址：<https://roland777.usdollar.win> · 部署主機：ropihung（Raspberry Pi，port 5005，Cloudflare Tunnel `mybox`）
+
+本專案由 [dennyroland/Denny777](https://github.com/dennyroland/Denny777) 複製而來，另外加入：
+
+- **Mk Cap >10B 開關**（預設開啟）：只顯示市值逾 100 億美元的股票。
+- **Portanahung 持股** 股票區塊：每次重新整理經 Pi 本機 `127.0.0.1:8176` 同步 [Portanahung](https://github.com/rolandtalk/portanahung2026apr) 持股，「漲跌$」欄改為持股市值 **MktVal**。
+- 個股詳細資料底部的 **View on CNBC / Stockcharts / Seeking Alpha** 按鈕。
+- 金色 Roland777 圖示（`python scripts/make_icons.py` 重新產生，需 Pillow）。
+
+上游更新可用 `git fetch upstream && git merge upstream/main` 合併（`upstream` 指向 Denny777）。
 
 ## Windows 本機啟動
 
