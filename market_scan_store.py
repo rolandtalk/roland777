@@ -634,7 +634,7 @@ def _run_locked(db_path, session, phase, loader, download):
             raise
         raise ScanUnavailable(message) from exc
 
-def read_scan(db_path, group="all", as_of=None):
+def read_scan(db_path, group="all", as_of=None, *, portanahung_positions=None):
     """Return one coherent persisted publication; no source or quote calls on the request path."""
     if group != "all" and group not in GROUP_LABELS:
         raise ValueError("未知的股票分類。")
@@ -662,8 +662,8 @@ def read_scan(db_path, group="all", as_of=None):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_caps'").fetchone():
             market_caps = {row[0]: row[1] for row in db.execute("SELECT symbol, market_cap FROM market_caps")}
             market_caps_at = db.execute("SELECT MAX(updated_at) FROM market_caps").fetchone()[0]
-        positions = {}
-        if group == "portanahung" and db.execute(
+        positions = dict(portanahung_positions or {})
+        if group == "portanahung" and portanahung_positions is None and db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='portanahung_positions'").fetchone():
             positions = {row[0]: row[1] for row in db.execute("SELECT symbol, shares FROM portanahung_positions")}
     latest_attempt = None
@@ -690,6 +690,9 @@ def read_scan(db_path, group="all", as_of=None):
     for key, roster in persisted_lists.items():
         if roster:
             groups[key] = roster
+    # A live read from Portanahung (web request path) supersedes the scheduler's stored copy.
+    if portanahung_positions is not None:
+        groups["portanahung"] = list(portanahung_positions)
     membership, summaries = {}, {}
     for key, symbols in groups.items():
         for rank, symbol in enumerate(symbols, start=1):

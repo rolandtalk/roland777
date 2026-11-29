@@ -52,5 +52,49 @@ class PortanahungTest(unittest.TestCase):
         self.assertEqual(store.read_scan(self.path, "portanahung")["target_count"], 2)
 
 
+class LiveSyncTest(unittest.TestCase):
+    def setUp(self):
+        import app
+        self.app = app
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "portfolio.db"
+        with sqlite3.connect(self.path) as db:
+            store.init_schema(db)
+            results = {"AAPL": dict(symbol="AAPL", close=2.0, avg_dollar_volume=1.0)}
+            db.execute("INSERT INTO daily_market_scans VALUES(?,?,?,?,?)",
+                       ("2026-11-27", "2026-11-27T21:00:00+00:00", json.dumps({"sp500": ["AAPL"]}),
+                        json.dumps(results), "{}"))
+        store.save_persisted_list(self.path, "portanahung", ["AAPL"])
+        self.patches = [mock.patch.object(app, "DB_PATH", self.path),
+                        mock.patch.dict(app.PORTANAHUNG_SYNC, {"at": None, "positions": None, "synced_at": None, "error": None})]
+        for patcher in self.patches:
+            patcher.start()
+
+    def tearDown(self):
+        for patcher in reversed(self.patches):
+            patcher.stop()
+        self.tmp.cleanup()
+
+    def test_live_positions_override_and_cache(self):
+        with mock.patch("market_universe.portanahung_positions", return_value={"AAPL": 5.0, "NEWCO": 1.0}) as fetch:
+            payload = self.app.portanahung_scan_payload()
+            self.app.portanahung_scan_payload()  # within 30 s: served from cache
+        fetch.assert_called_once_with(timeout=2)
+        self.assertEqual(payload["rows"][0]["market_value"], 10.0)
+        self.assertEqual(payload["missing"][0]["symbol"], "NEWCO")
+        self.assertIn("等待排程", payload["missing"][0]["reason"])
+        self.assertTrue(payload["portanahung_sync"]["ok"])
+
+    def test_failure_falls_back_to_stored_roster(self):
+        with mock.patch("market_universe.portanahung_positions", side_effect=OSError("down")):
+            payload = self.app.portanahung_scan_payload()
+        self.assertFalse(payload["portanahung_sync"]["ok"])
+        self.assertIsNotNone(payload["portanahung_sync"]["synced_at"])
+        self.assertEqual([r["symbol"] for r in payload["rows"]], ["AAPL"])
+
+    def test_default_source_is_local_loopback(self):
+        self.assertEqual(market_universe.PORTANAHUNG_PORTFOLIOS, "http://127.0.0.1:8176/api/portfolios")
+
+
 if __name__ == "__main__":
     unittest.main()

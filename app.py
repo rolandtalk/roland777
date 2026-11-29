@@ -17,6 +17,7 @@ from pathlib import Path
 
 import jwt
 import market_scan_store
+import market_universe
 from scheduled_market_scan import latest_due_session
 import pandas as pd
 import yfinance as yf
@@ -465,6 +466,74 @@ def fetch_macd(symbol):
         raise ValueError("資料庫尚無此股票的最新收盤行情；請等待每日初掃／複核完成。")
     return frame
 
+PORTANAHUNG_CACHE_SECONDS = 30
+PORTANAHUNG_TIMEOUT_SECONDS = 2
+PORTANAHUNG_SYNC = {"at": None, "positions": None, "synced_at": None, "error": None}
+_portanahung_lock = threading.Lock()
+
+
+def live_portanahung_positions():
+    """Read Portanahung holdings over the Pi's loopback (127.0.0.1:8176) on each page refresh.
+
+    Results are reused for 30 seconds so rapid refreshes share one request; failures fall
+    back to the last good copy (in memory, else the scheduler's stored roster)."""
+    with _portanahung_lock:
+        now = time.monotonic()
+        if PORTANAHUNG_SYNC["at"] is not None and now - PORTANAHUNG_SYNC["at"] < PORTANAHUNG_CACHE_SECONDS:
+            return dict(PORTANAHUNG_SYNC)
+        try:
+            positions = market_universe.portanahung_positions(timeout=PORTANAHUNG_TIMEOUT_SECONDS)
+            PORTANAHUNG_SYNC.update(positions=positions, error=None,
+                                    synced_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        except Exception as exc:
+            app.logger.warning("Portanahung live sync failed: %s", exc)
+            PORTANAHUNG_SYNC["error"] = type(exc).__name__
+        PORTANAHUNG_SYNC["at"] = now
+        return dict(PORTANAHUNG_SYNC)
+
+
+def portanahung_scan_payload(as_of=None):
+    sync = live_portanahung_positions()
+    positions = sync["positions"]
+    payload = market_scan_store.read_scan(DB_PATH, "portanahung", as_of, portanahung_positions=positions)
+    synced_at = sync["synced_at"]
+    if synced_at is None:
+        stored = market_scan_store.persisted_list_updated_at(DB_PATH, "portanahung")
+        synced_at = stored.isoformat() if stored else None
+    sync_info = dict(ok=sync["error"] is None and positions is not None, synced_at=synced_at)
+    if payload.get("status") != "complete":
+        return dict(payload, portanahung_sync=sync_info)
+    # Holdings not in the published scan yet: use stored daily bars if any (never Yahoo here).
+    session = date.fromisoformat(payload["as_of"])
+    caps = market_scan_store.read_market_caps(DB_PATH)
+    shares = positions or {}
+    remaining = []
+    for item in payload["missing"]:
+        symbol = item["symbol"]
+        try:
+            frame = _stored_price_history(symbol, session)
+            if frame is None:
+                raise LookupError
+            row, _ = market_scan_store._calculate(symbol, frame, session, db_path=DB_PATH)
+        except LookupError:
+            remaining.append(dict(item, reason="新持股，等待排程抓取行情（約 5 分鐘內）。")
+                             if symbol in shares else item)
+            continue
+        except Exception:
+            remaining.append(item)
+            continue
+        row.update(groups=item["groups"], group_ranks=item["group_ranks"], market_cap=caps.get(symbol))
+        if symbol in shares:
+            row.update(shares=shares[symbol], market_value=shares[symbol] * row["close"])
+        payload["rows"].append(row)
+    payload["missing"] = remaining
+    payload.update(count=len(payload["rows"]), missing_count=len(remaining), portanahung_sync=sync_info)
+    summary = payload["groups"].get("portanahung")
+    if summary:
+        summary.update(count=len(payload["rows"]), missing_count=len(remaining))
+    return payload
+
+
 @app.get("/api/market-scan")
 @app.get("/api/market-scan/latest")
 def market_scan():
@@ -475,6 +544,8 @@ def market_scan():
             if not owner:
                 return jsonify(error="缺少有效的瀏覽器清單識別碼。"), 400
             payload = personal_scan_payload(owner, request.args.get("as_of"))
+        elif group == "portanahung":
+            payload = portanahung_scan_payload(request.args.get("as_of"))
         else:
             payload = market_scan_store.read_scan(DB_PATH, group, request.args.get("as_of"))
     except ValueError as exc:

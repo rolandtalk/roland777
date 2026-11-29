@@ -25,9 +25,9 @@ NON_COMMON_INSTRUMENT = re.compile(
 )
 
 
-def fetch_text(url):
+def fetch_text(url, timeout=25):
     request = urllib.request.Request(url, headers={"User-Agent": "Roland777/1.0 (+https://roland777.usdollar.win)"})
-    with urllib.request.urlopen(request, timeout=25) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.read().decode("utf-8-sig")
 
 
@@ -218,12 +218,13 @@ def large_cap_market_caps(threshold=LARGE_CAP_THRESHOLD, page_size=250):
     return caps
 
 
-PORTANAHUNG_PORTFOLIOS = os.environ.get("PORTANAHUNG_PORTFOLIOS_URL", "https://prtanahung.usdollar.win/api/portfolios")
+# Portanahung runs on the same Pi; read it over the local loopback, never the public tunnel.
+PORTANAHUNG_PORTFOLIOS = os.environ.get("PORTANAHUNG_PORTFOLIOS_URL", "http://127.0.0.1:8176/api/portfolios")
 
 
-def portanahung_positions(url=None):
+def portanahung_positions(url=None, timeout=10):
     """Total shares per symbol across every broker portfolio published by Portanahung."""
-    payload = json.loads(fetch_text(url or PORTANAHUNG_PORTFOLIOS))
+    payload = json.loads(fetch_text(url or PORTANAHUNG_PORTFOLIOS, timeout=timeout))
     portfolios = payload.get("portfolios")
     if not isinstance(portfolios, dict) or not portfolios:
         raise ValueError("Portanahung 持股格式無法辨識")

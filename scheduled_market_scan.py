@@ -40,7 +40,7 @@ def run_if_due(db_path: Path, now: datetime):
     return run_scan(db_path, target, phase=phase)
 
 
-PORTANAHUNG_MAX_AGE = timedelta(hours=1)
+PORTANAHUNG_MAX_AGE = timedelta(minutes=5)
 
 
 def refresh_portanahung_if_stale(db_path: Path, now: datetime):

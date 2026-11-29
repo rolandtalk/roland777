@@ -76,6 +76,8 @@
     .remark-links dt { color:var(--muted); font-size:13px; }
     .remark-links dd { margin:2px 0 0; }
     .remark-links a { color:var(--blue); text-underline-offset:3px; overflow-wrap:anywhere; }
+    .remark-links dd { font-size:13px; line-height:1.6; }
+    .remark-links code { font-size:12px; color:var(--gold); overflow-wrap:anywhere; }
     #manageDialog { width:min(640px, calc(100% - 24px)); overscroll-behavior:contain; }
     #manageDialog.inline-manager { display:block; position:static; max-height:none; margin:16px auto; }
     #manageDialog fieldset { min-width:0; margin:0; padding:0; border:0; }
@@ -135,6 +137,7 @@
           <div><dt>GitHub repo</dt><dd><a href="https://github.com/rolandtalk/roland777" target="_blank" rel="noopener noreferrer">rolandtalk/roland777</a></dd></div>
           <div><dt>正式網址</dt><dd><a href="https://roland777.usdollar.win/" target="_blank" rel="noopener noreferrer">roland777.usdollar.win</a></dd></div>
           <div><dt>股票觀察清單</dt><dd><a href="https://docs.google.com/spreadsheets/d/1miH6Rv7AS0xI8bxM-9X-kHTErM3SuPmx-55xh4-nj28/edit?usp=sharing" target="_blank" rel="noopener noreferrer">股票與 ETF 觀察清單（Google Sheet）</a></dd></div>
+          <div><dt>Portanahung 持股同步</dt><dd>每次開啟或重新整理頁面、切換到「Portanahung 持股」區塊，或 App 回到前景時，伺服器透過 Pi 本機連線 <code>http://127.0.0.1:8176/api/portfolios</code> 讀取 <a href="https://github.com/rolandtalk/portanahung2026apr" target="_blank" rel="noopener noreferrer">Portanahung</a> 各帳戶（CUB、PSC、DBS、FT）持股，不經公開 tunnel。只使用代號與合計股數（MktVal ＝ 股數 × 收盤價）；30 秒內重複刷新沿用同一份資料。新增的持股約 5 分鐘內由排程補抓行情；讀取失敗時顯示上一份成功同步的版本，並在摘要列標示同步時間。</dd></div>
           <div><dt>日線行情資料</dt><dd>正式站透過 <a href="https://ranaroussi.github.io/yfinance/" target="_blank" rel="noopener noreferrer">yfinance</a> 取得 <a href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">Yahoo Finance</a> 行情。</dd></div>
         </dl>
       </div>
@@ -417,6 +420,10 @@
       if (mktValView) {
         const total = rows.reduce((sum, row) => sum + (Number(row.market_value) || 0), 0);
         meta.push(`MktVal 合計 $${new Intl.NumberFormat('en-US', {maximumFractionDigits:0}).format(total)}`);
+        const sync = snapshot.portanahung_sync;
+        const syncedAt = Date.parse(sync?.synced_at);
+        const syncTime = Number.isFinite(syncedAt) ? publishTime.format(syncedAt) : '—';
+        if (sync) meta.push(sync.ok ? `持股同步 ${syncTime}` : `持股同步失敗，顯示 ${syncTime} 版本`);
       }
       const published = Date.parse(snapshot.published_at);
       if (Number.isFinite(published)) meta.push(`${publishTime.format(published)} 發布（台北時間）`);
@@ -547,6 +554,12 @@
       marketSort = key === 'spike' ? 'spike_date' : 'avg_dollar_volume';
       marketDesc = true;
       drawMarketRows();
+    });
+    // Re-sync Portanahung holdings when the app comes back to the foreground.
+    let hiddenSince = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') { hiddenSince = Date.now(); return; }
+      if ($('#marketGroup').value === 'portanahung' && hiddenSince && Date.now() - hiddenSince > 30000) loadMarketSnapshot(true);
     });
     $('#marketGroup').addEventListener('change', () => {
       marketPage = 0;
