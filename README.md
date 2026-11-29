@@ -41,7 +41,7 @@ python -m flask --app app run --host 127.0.0.1 --port 5005
 
 標題旁的「Mk Cap >10B」開關（預設開啟）只顯示市值逾 100 億美元的股票（設定保存在瀏覽器）。市值名單由排程透過 Yahoo Finance 篩選器（`region=us`、`intradaymarketcap >= 10B`）每 20 小時更新一次，存於 `market_caps` 表；ETF 沒有市值，開啟開關時不會顯示。
 
-「Portanahung 持股」區塊每小時從 [Portanahung](https://github.com/rolandtalk/portanahung2026apr) 的 `/api/portfolios` 讀取 CUB、PSC、DBS、FT 各帳戶持股代號（合併去重，只用代號），並納入下一次排程掃描；讀取失敗時保留上一份名單。可用 `PORTANAHUNG_PORTFOLIOS_URL` 覆寫來源。
+「Portanahung 持股」區塊每小時從 [Portanahung](https://github.com/rolandtalk/portanahung2026apr) 的 `/api/portfolios` 讀取 CUB、PSC、DBS、FT 各帳戶持股代號（合併去重，只用代號），並納入下一次排程掃描；讀取失敗時保留上一份名單。可用 `PORTANAHUNG_PORTFOLIOS_URL` 覆寫來源。此區塊的「漲跌$」欄改為「MktVal」：各帳戶合計股數 × 該交易日收盤價（美元），並在摘要列顯示目前列表的合計市值。
 
 本機開發可執行 `python scheduled_market_scan.py`，產生最近已到期的交易日結果。觀察清單及 ETF清單分別讀取同一 Google Sheet 中「美股觀察名單」和「美股ETF名單」欄，共用持股由管理頁維護。
 

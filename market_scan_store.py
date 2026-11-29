@@ -77,6 +77,8 @@ def init_schema(db):
     if "confirmed_at" not in columns:
         db.execute("ALTER TABLE market_universe_lists ADD COLUMN confirmed_at TEXT")
     # Large-cap roster (market cap >= MARKET_CAP_THRESHOLD) refreshed by the scheduler.
+    db.execute("""CREATE TABLE IF NOT EXISTS portanahung_positions (
+        symbol TEXT PRIMARY KEY, shares REAL NOT NULL, updated_at TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS market_caps (
         symbol TEXT PRIMARY KEY, market_cap REAL NOT NULL, updated_at TEXT NOT NULL)""")
 
@@ -162,6 +164,16 @@ def save_persisted_list(db_path, list_key, symbols):
             "INSERT INTO market_universe_lists(list_key,symbol,position,updated_at,read_at) VALUES(?,?,?,?,?)",
             [(list_key, symbol, position, updated_at, updated_at) for position, symbol in enumerate(symbols, 1)],
         )
+
+
+def save_portanahung_positions(db_path, positions):
+    """Persist total shares per symbol; used for the MktVal column of the Portanahung group."""
+    updated_at = _now()
+    with _db(db_path) as db:
+        init_schema(db)
+        db.execute("DELETE FROM portanahung_positions")
+        db.executemany("INSERT INTO portanahung_positions(symbol,shares,updated_at) VALUES(?,?,?)",
+                       [(symbol, float(shares), updated_at) for symbol, shares in positions.items()])
 
 
 def persisted_list_updated_at(db_path, list_key):
@@ -650,6 +662,10 @@ def read_scan(db_path, group="all", as_of=None):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_caps'").fetchone():
             market_caps = {row[0]: row[1] for row in db.execute("SELECT symbol, market_cap FROM market_caps")}
             market_caps_at = db.execute("SELECT MAX(updated_at) FROM market_caps").fetchone()[0]
+        positions = {}
+        if group == "portanahung" and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='portanahung_positions'").fetchone():
+            positions = {row[0]: row[1] for row in db.execute("SELECT symbol, shares FROM portanahung_positions")}
     latest_attempt = None
     if attempt:
         confirmation_attempt = attempt_confirmation and attempt["id"] >= attempt_confirmation["first_attempt_id"]
@@ -687,8 +703,11 @@ def read_scan(db_path, group="all", as_of=None):
     for symbol in symbols:
         ranks = membership[symbol]
         if symbol in results:
-            rows.append(dict(results[symbol], groups=list(ranks), group_ranks=ranks,
-                             market_cap=market_caps.get(symbol)))
+            row = dict(results[symbol], groups=list(ranks), group_ranks=ranks, market_cap=market_caps.get(symbol))
+            if symbol in positions:
+                row["shares"] = positions[symbol]
+                row["market_value"] = positions[symbol] * row["close"]
+            rows.append(row)
         else:
             reason = missing_reasons.get(symbol, "尚未有此交易日的掃描行情。")
             missing.append(dict(symbol=symbol, reason=reason, groups=list(ranks), group_ranks=ranks))

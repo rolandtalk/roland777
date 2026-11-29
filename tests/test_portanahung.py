@@ -20,9 +20,11 @@ class PortanahungTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_symbols_union_dedup(self):
-        payload = {"portfolios": {"CUB": [{"symbol": "AAPL"}, {"symbol": "brk.b"}], "FT": [{"symbol": "AAPL"}, {"symbol": "TSLA"}]}}
+        payload = {"portfolios": {"CUB": [{"symbol": "AAPL", "shares": 150}, {"symbol": "brk.b", "shares": 2}],
+                                  "FT": [{"symbol": "AAPL", "shares": 35}, {"symbol": "TSLA"}]}}
         with mock.patch.object(market_universe, "fetch_text", return_value=json.dumps(payload)):
             self.assertEqual(market_universe.portanahung_symbols(), ["AAPL", "BRK-B", "TSLA"])
+            self.assertEqual(market_universe.portanahung_positions()["AAPL"], 185.0)
         with mock.patch.object(market_universe, "fetch_text", side_effect=OSError("down")):
             self.assertEqual(market_universe.optional_portanahung_symbols(), [])
 
@@ -34,13 +36,15 @@ class PortanahungTest(unittest.TestCase):
                        ("2026-11-27", "2026-11-27T21:00:00+00:00", json.dumps({"sp500": ["AAPL", "MSFT"]}),
                         json.dumps(results), "{}"))
         now = datetime.now(timezone.utc)
-        with mock.patch("market_universe.portanahung_symbols", return_value=["AAPL", "TMV"]), \
+        with mock.patch("market_universe.portanahung_positions", return_value={"AAPL": 10.0, "TMV": 3.0}), \
                 mock.patch("market_scan_store.backfill_symbols", return_value=0) as backfill:
             self.assertEqual(refresh_portanahung_if_stale(self.path, now), 2)
             self.assertIsNone(refresh_portanahung_if_stale(self.path, now))  # fresh: skipped
             backfill.assert_called_once_with(self.path, ["AAPL", "TMV"])
         payload = store.read_scan(self.path, "portanahung")
         self.assertEqual([r["symbol"] for r in payload["rows"]], ["AAPL"])
+        self.assertEqual(payload["rows"][0]["market_value"], 10.0)
+        self.assertNotIn("market_value", store.read_scan(self.path, "sp500")["rows"][0])
         self.assertEqual([m["symbol"] for m in payload["missing"]], ["TMV"])
         self.assertEqual(payload["groups"]["portanahung"]["label"], "Portanahung 持股")
         # Empty roster from an unreachable site must not wipe the stored list.

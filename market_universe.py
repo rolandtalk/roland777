@@ -221,23 +221,32 @@ def large_cap_market_caps(threshold=LARGE_CAP_THRESHOLD, page_size=250):
 PORTANAHUNG_PORTFOLIOS = os.environ.get("PORTANAHUNG_PORTFOLIOS_URL", "https://prtanahung.usdollar.win/api/portfolios")
 
 
-def portanahung_symbols(url=None):
-    """Union of every broker portfolio published by Portanahung (symbols only)."""
+def portanahung_positions(url=None):
+    """Total shares per symbol across every broker portfolio published by Portanahung."""
     payload = json.loads(fetch_text(url or PORTANAHUNG_PORTFOLIOS))
     portfolios = payload.get("portfolios")
     if not isinstance(portfolios, dict) or not portfolios:
         raise ValueError("Portanahung 持股格式無法辨識")
-    symbols = []
+    positions = {}
     for holdings in portfolios.values():
         for holding in holdings or []:
             try:
-                symbols.append(yahoo_symbol(str(holding.get("symbol") or "")))
+                symbol = yahoo_symbol(str(holding.get("symbol") or ""))
             except ValueError:
                 continue
-    symbols = sorted(dict.fromkeys(symbols))
-    if not symbols:
+            try:
+                shares = float(holding.get("shares") or 0)
+            except (TypeError, ValueError):
+                shares = 0.0
+            positions[symbol] = positions.get(symbol, 0.0) + shares
+    if not positions:
         raise ValueError("Portanahung 沒有持股")
-    return symbols
+    return dict(sorted(positions.items()))
+
+
+def portanahung_symbols(url=None):
+    """Union of every broker portfolio published by Portanahung."""
+    return list(portanahung_positions(url))
 
 
 def optional_portanahung_symbols():

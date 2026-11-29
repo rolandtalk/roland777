@@ -45,18 +45,20 @@ PORTANAHUNG_MAX_AGE = timedelta(hours=1)
 
 def refresh_portanahung_if_stale(db_path: Path, now: datetime):
     """Mirror Portanahung's holdings into the 股票區塊 roster hourly; keep the last good copy on failure."""
-    from market_scan_store import persisted_list_updated_at, save_persisted_list
-    from market_universe import portanahung_symbols
+    from market_scan_store import persisted_list_updated_at, save_persisted_list, save_portanahung_positions
+    from market_universe import portanahung_positions
 
     updated = persisted_list_updated_at(db_path, "portanahung")
     if updated is not None and now - updated < PORTANAHUNG_MAX_AGE:
         return None
     try:
-        symbols = portanahung_symbols()
+        positions = portanahung_positions()
+        symbols = list(positions)
     except Exception as exc:
         print(f"Portanahung refresh failed: {type(exc).__name__}: {exc}", flush=True)
         return None
     save_persisted_list(db_path, "portanahung", symbols)
+    save_portanahung_positions(db_path, positions)
     try:
         from market_scan_store import backfill_symbols
         added = backfill_symbols(db_path, symbols)
