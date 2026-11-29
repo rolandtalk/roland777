@@ -16,7 +16,11 @@ GROUP_LABELS = {
     "sp500": "S&P 500", "midcap400": "MidCap 400", "dow": "道瓊工業", "healthcare": "醫療保健", "financial": "金融",
     "telecom": "電信營運商", "consumer": "消費品", "energy": "AI電力",
     "russell2000": "羅素2000", "sheet": "觀察清單", "etf": "ETF清單", "nasdaq": "Nasdaq",
+    "portanahung": "Portanahung 持股",
 }
+# Rosters that may legitimately be empty and are persisted outside the daily snapshot.
+PERSISTED_LISTS = ("sheet", "etf", "portanahung")
+OPTIONAL_GROUPS = ("sheet", "etf", "portanahung")
 PRICE_WINDOW = 200
 EVENT_WINDOW = 3
 MACD_CROSS_WINDOW = 120
@@ -127,8 +131,10 @@ def save_sheet_lists(db_path, groups, *, read_at=None):
     updated_at = read_at or _now()
     with _db(db_path) as db:
         init_schema(db)
-        for list_key in ("sheet", "etf"):
+        for list_key in PERSISTED_LISTS:
             symbols = groups.get(list_key, [])
+            if list_key == "portanahung" and not symbols:
+                continue  # keep the last good roster when the portfolio site is unreachable
             db.execute("DELETE FROM market_universe_lists WHERE list_key=?", (list_key,))
             db.executemany(
                 "INSERT INTO market_universe_lists(list_key,symbol,position,updated_at,read_at) VALUES(?,?,?,?,?)",
@@ -142,6 +148,30 @@ def confirm_sheet_lists(db_path, confirmed_at):
         init_schema(db)
         db.execute("UPDATE market_universe_lists SET confirmed_at=? WHERE list_key IN ('sheet','etf')",
                    (confirmed_at,))
+
+
+def save_persisted_list(db_path, list_key, symbols):
+    """Replace one persisted roster (e.g. Portanahung holdings) between full scans."""
+    if list_key not in PERSISTED_LISTS:
+        raise ValueError(list_key)
+    updated_at = _now()
+    with _db(db_path) as db:
+        init_schema(db)
+        db.execute("DELETE FROM market_universe_lists WHERE list_key=?", (list_key,))
+        db.executemany(
+            "INSERT INTO market_universe_lists(list_key,symbol,position,updated_at,read_at) VALUES(?,?,?,?,?)",
+            [(list_key, symbol, position, updated_at, updated_at) for position, symbol in enumerate(symbols, 1)],
+        )
+
+
+def persisted_list_updated_at(db_path, list_key):
+    if not Path(db_path).is_file():
+        return None
+    with _db(db_path, readonly=True) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_universe_lists'").fetchone():
+            return None
+        value = db.execute("SELECT MAX(updated_at) FROM market_universe_lists WHERE list_key=?", (list_key,)).fetchone()[0]
+    return datetime.fromisoformat(value) if value else None
 
 
 @contextmanager
@@ -216,11 +246,11 @@ def _load_groups(loader):
         raw = loader()
         groups = {}
         for name in GROUP_LABELS:
-            symbols = raw[name]
+            symbols = raw.get(name, []) if name == "portanahung" else raw[name]
             if not isinstance(symbols, (list, tuple)) or not all(isinstance(s, str) and s for s in symbols):
                 raise ValueError(name)
             groups[name] = list(dict.fromkeys(symbols))
-            if name not in ("sheet", "etf") and not groups[name]:
+            if name not in OPTIONAL_GROUPS and not groups[name]:
                 raise ValueError(name)
         return groups
     except Exception as exc:
@@ -493,6 +523,9 @@ def _run_locked(db_path, session, phase, loader, download):
                     "SELECT DISTINCT symbol FROM user_holdings ORDER BY symbol").fetchall()]
             else:
                 personal_symbols = []
+            # The Portanahung roster may change between sessions; scan its latest copy too.
+            personal_symbols += [row[0] for row in db.execute(
+                "SELECT symbol FROM market_universe_lists WHERE list_key='portanahung' ORDER BY position").fetchall()]
         targets = list(dict.fromkeys([*targets, *personal_symbols]))
         with _db(db_path) as db:
             db.execute("UPDATE market_scan_attempts SET target_count=?, result_count=? WHERE id=?",
@@ -572,7 +605,7 @@ def read_scan(db_path, group="all", as_of=None):
         attempt_confirmation = _confirmation(db, attempt["session_date"]) if attempt else None
         persisted_lists = {}
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_universe_lists'").fetchone():
-            for key in ("sheet", "etf"):
+            for key in PERSISTED_LISTS:
                 persisted_lists[key] = [row[0] for row in db.execute(
                     "SELECT symbol FROM market_universe_lists WHERE list_key=? ORDER BY position", (key,)
                 )]

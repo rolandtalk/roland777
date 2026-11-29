@@ -40,6 +40,26 @@ def run_if_due(db_path: Path, now: datetime):
     return run_scan(db_path, target, phase=phase)
 
 
+PORTANAHUNG_MAX_AGE = timedelta(hours=1)
+
+
+def refresh_portanahung_if_stale(db_path: Path, now: datetime):
+    """Mirror Portanahung's holdings into the 股票區塊 roster hourly; keep the last good copy on failure."""
+    from market_scan_store import persisted_list_updated_at, save_persisted_list
+    from market_universe import portanahung_symbols
+
+    updated = persisted_list_updated_at(db_path, "portanahung")
+    if updated is not None and now - updated < PORTANAHUNG_MAX_AGE:
+        return None
+    try:
+        symbols = portanahung_symbols()
+    except Exception as exc:
+        print(f"Portanahung refresh failed: {type(exc).__name__}: {exc}", flush=True)
+        return None
+    save_persisted_list(db_path, "portanahung", symbols)
+    return len(symbols)
+
+
 def refresh_market_caps_if_stale(db_path: Path, now: datetime):
     """Keep the >= $10B market-cap roster fresh; failures never block the price scan."""
     from market_scan_store import market_caps_stale, refresh_market_caps
@@ -59,6 +79,9 @@ if __name__ == "__main__":
     refreshed = refresh_market_caps_if_stale(db_path, now)
     if refreshed is not None:
         print(f"Market caps refreshed ({refreshed} symbols >= $10B)", flush=True)
+    holdings = refresh_portanahung_if_stale(db_path, now)
+    if holdings is not None:
+        print(f"Portanahung holdings refreshed ({holdings} symbols)", flush=True)
     result = run_if_due(db_path, now)
     if result is not None:
         print(f"Market scan {result['as_of']} {result['phase']} {result['status']} "

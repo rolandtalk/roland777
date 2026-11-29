@@ -3,7 +3,9 @@
 import csv
 import html
 import io
+import json
 import logging
+import os
 import re
 import urllib.request
 
@@ -216,6 +218,36 @@ def large_cap_market_caps(threshold=LARGE_CAP_THRESHOLD, page_size=250):
     return caps
 
 
+PORTANAHUNG_PORTFOLIOS = os.environ.get("PORTANAHUNG_PORTFOLIOS_URL", "https://prtanahung.usdollar.win/api/portfolios")
+
+
+def portanahung_symbols(url=None):
+    """Union of every broker portfolio published by Portanahung (symbols only)."""
+    payload = json.loads(fetch_text(url or PORTANAHUNG_PORTFOLIOS))
+    portfolios = payload.get("portfolios")
+    if not isinstance(portfolios, dict) or not portfolios:
+        raise ValueError("Portanahung 持股格式無法辨識")
+    symbols = []
+    for holdings in portfolios.values():
+        for holding in holdings or []:
+            try:
+                symbols.append(yahoo_symbol(str(holding.get("symbol") or "")))
+            except ValueError:
+                continue
+    symbols = sorted(dict.fromkeys(symbols))
+    if not symbols:
+        raise ValueError("Portanahung 沒有持股")
+    return symbols
+
+
+def optional_portanahung_symbols():
+    try:
+        return portanahung_symbols()
+    except Exception as exc:  # never block the market scan on the portfolio site
+        logging.warning("Portanahung holdings unavailable: %s", exc)
+        return []
+
+
 def load_universe():
     market_lists = fetch_text(MARKET_LISTS_CSV)
     sp500 = sp500_symbols()
@@ -232,4 +264,5 @@ def load_universe():
         "energy": AI_POWER_SYMBOLS.copy(),
         "sheet": symbols_from_column(market_lists, "美股觀察名單", "觀察清單"),
         "etf": symbols_from_column(market_lists, "美股ETF名單", "ETF清單"),
+        "portanahung": optional_portanahung_symbols(),
     }
