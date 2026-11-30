@@ -51,6 +51,7 @@
     @keyframes scan-fade { 0%,100% { opacity:1; } 50% { opacity:.35; } }
     @media (prefers-reduced-motion:reduce) { .scan-no-match { animation:none; } }
     [hidden]{display:none!important}
+    .scan-table td.mktval-live{color:var(--gold);font-weight:700}
     .detail-links{display:flex;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid #e4e9ee}
     .detail-link{flex:1 1 0;min-width:0;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0 12px;border-radius:12px;color:#fff;text-decoration:none;font-size:13px;font-weight:700;text-align:center;background:linear-gradient(135deg,#0a62bf,#0c4f95);box-shadow:0 8px 20px rgba(12,79,149,.2)}
     .detail-link svg{flex:none}
@@ -137,7 +138,7 @@
           <div><dt>GitHub repo</dt><dd><a href="https://github.com/rolandtalk/roland777" target="_blank" rel="noopener noreferrer">rolandtalk/roland777</a></dd></div>
           <div><dt>正式網址</dt><dd><a href="https://roland777.usdollar.win/" target="_blank" rel="noopener noreferrer">roland777.usdollar.win</a></dd></div>
           <div><dt>股票觀察清單</dt><dd><a href="https://docs.google.com/spreadsheets/d/1miH6Rv7AS0xI8bxM-9X-kHTErM3SuPmx-55xh4-nj28/edit?usp=sharing" target="_blank" rel="noopener noreferrer">股票與 ETF 觀察清單（Google Sheet）</a></dd></div>
-          <div><dt>Portanahung 持股同步</dt><dd>每次開啟或重新整理頁面、切換到「Portanahung 持股」區塊，或 App 回到前景時，伺服器透過 Pi 本機連線 <code>http://127.0.0.1:8176/api/portfolios</code> 讀取 <a href="https://github.com/rolandtalk/portanahung2026apr" target="_blank" rel="noopener noreferrer">Portanahung</a> 各帳戶（CUB、PSC、DBS、FT）持股，不經公開 tunnel。只使用代號與合計股數（MktVal ＝ 股數 × 收盤價）；30 秒內重複刷新沿用同一份資料。新增的持股約 5 分鐘內由排程補抓行情；讀取失敗時顯示上一份成功同步的版本，並在摘要列標示同步時間。</dd></div>
+          <div><dt>Portanahung 持股同步</dt><dd>每次開啟或重新整理頁面、切換到「Portanahung 持股」區塊，或 App 回到前景時，伺服器透過 Pi 本機連線 <code>http://127.0.0.1:8176/api/portfolios</code> 讀取 <a href="https://github.com/rolandtalk/portanahung2026apr" target="_blank" rel="noopener noreferrer">Portanahung</a> 各帳戶（CUB、PSC、DBS、FT）持股，不經公開 tunnel。只使用代號、合計股數與 Portanahung 已取得的報價：交易時段 MktVal ＝ 股數 × 即時價（Marketdata.app SmartMid，金色數字），收盤後至晚間掃描發布前用當日收盤價，其餘時間用掃描收盤價；訊號欄位一律以日線收盤計算。30 秒內重複刷新沿用同一份資料。新增的持股約 5 分鐘內由排程補抓行情；讀取失敗時顯示上一份成功同步的版本，並在摘要列標示同步時間。</dd></div>
           <div><dt>日線行情資料</dt><dd>正式站透過 <a href="https://ranaroussi.github.io/yfinance/" target="_blank" rel="noopener noreferrer">yfinance</a> 取得 <a href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">Yahoo Finance</a> 行情。</dd></div>
         </dl>
       </div>
@@ -300,7 +301,7 @@
       const showMktVal = $('#marketGroup').value === 'portanahung';
       const fields = [
         [stockPrice(row.close), ''],
-        showMktVal ? [formatMarketValue(row.market_value), ''] : [formatChangeAmount(row), row.change_pct >= 0 ? 'positive' : 'negative'], [pct(row.change_pct), row.change_pct >= 0 ? 'positive' : 'negative'],
+        showMktVal ? [formatMarketValue(row.market_value), row.market_value_basis === 'live' ? 'mktval-live' : ''] : [formatChangeAmount(row), row.change_pct >= 0 ? 'positive' : 'negative'], [pct(row.change_pct), row.change_pct >= 0 ? 'positive' : 'negative'],
         [row.golden, 'sigbull'], [row.positive, 'sigbull'], [row.negative, 'sigbear'], [row.death, 'sigbear'],
         [spikeDate, spikeDate ? 'volhot' : '']
       ];
@@ -310,6 +311,10 @@
         cell.textContent = isDate ? value.slice(5).replace('-', '/') : value || '';
         if (value) cell.className = style;
         if (isDate) { cell.classList.add('scan-date'); cell.title = value; }
+        if (style === 'mktval-live') {
+          const live = row.live_mode === 'smartmid' ? '即時價' : `${row.live_as_of} 收盤價`;
+          cell.title = `${live} $${stockPrice(row.live_price)} × ${Number(row.shares).toLocaleString()} 股（Portanahung）`;
+        }
       }
       return tr;
     }
@@ -424,6 +429,14 @@
         const syncedAt = Date.parse(sync?.synced_at);
         const syncTime = Number.isFinite(syncedAt) ? publishTime.format(syncedAt) : '—';
         if (sync) meta.push(sync.ok ? `持股同步 ${syncTime}` : `持股同步失敗，顯示 ${syncTime} 版本`);
+        const live = snapshot.live_quotes;
+        if (live?.count) {
+          const at = Date.parse(live.retrieved_at);
+          const label = live.price_mode === 'smartmid' ? 'MktVal 以即時價計' : 'MktVal 以今日收盤計';
+          meta.push(`${label}（${live.count} 檔${Number.isFinite(at) ? ` · ${publishTime.format(at)}` : ''}）`);
+        } else {
+          meta.push(`MktVal 以 ${snapshot.as_of.slice(5).replace('-', '/')} 收盤計`);
+        }
       }
       const published = Date.parse(snapshot.published_at);
       if (Number.isFinite(published)) meta.push(`${publishTime.format(published)} 發布（台北時間）`);

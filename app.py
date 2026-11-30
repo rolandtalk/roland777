@@ -468,7 +468,7 @@ def fetch_macd(symbol):
 
 PORTANAHUNG_CACHE_SECONDS = 30
 PORTANAHUNG_TIMEOUT_SECONDS = 2
-PORTANAHUNG_SYNC = {"at": None, "positions": None, "synced_at": None, "error": None}
+PORTANAHUNG_SYNC = {"at": None, "positions": None, "quotes": None, "market": None, "synced_at": None, "error": None}
 _portanahung_lock = threading.Lock()
 
 
@@ -482,8 +482,10 @@ def live_portanahung_positions():
         if PORTANAHUNG_SYNC["at"] is not None and now - PORTANAHUNG_SYNC["at"] < PORTANAHUNG_CACHE_SECONDS:
             return dict(PORTANAHUNG_SYNC)
         try:
-            positions = market_universe.portanahung_positions(timeout=PORTANAHUNG_TIMEOUT_SECONDS)
-            PORTANAHUNG_SYNC.update(positions=positions, error=None,
+            snapshot = market_universe.portanahung_snapshot(timeout=PORTANAHUNG_TIMEOUT_SECONDS)
+            PORTANAHUNG_SYNC.update(positions=snapshot["positions"], quotes=snapshot["quotes"], error=None,
+                                    market=dict(market_open=snapshot["market_open"], price_mode=snapshot["price_mode"],
+                                                retrieved_at=snapshot["retrieved_at"]),
                                     synced_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         except Exception as exc:
             app.logger.warning("Portanahung live sync failed: %s", exc)
@@ -527,6 +529,20 @@ def portanahung_scan_payload(as_of=None):
             row.update(shares=shares[symbol], market_value=shares[symbol] * row["close"])
         payload["rows"].append(row)
     payload["missing"] = remaining
+    # MktVal uses Portanahung's newer quote (live SmartMid in trading hours, or today's close
+    # before the evening scan publishes); otherwise it stays on the scanned close.
+    quotes = (sync.get("quotes") or {}) if sync_info["ok"] else {}
+    live_count = 0
+    for row in payload["rows"]:
+        quote = quotes.get(row["symbol"])
+        if row["symbol"] in shares and quote and quote["as_of"] > payload["as_of"]:
+            row.update(live_price=quote["price"], live_change_pct=quote.get("day_change"),
+                       live_as_of=quote["as_of"], live_mode=quote.get("mode"), live_updated_at=quote.get("updated_at"),
+                       market_value=shares[row["symbol"]] * quote["price"], market_value_basis="live")
+            live_count += 1
+    market = sync.get("market") or {}
+    payload["live_quotes"] = dict(count=live_count, market_open=market.get("market_open"),
+                                  price_mode=market.get("price_mode"), retrieved_at=market.get("retrieved_at"))
     payload.update(count=len(payload["rows"]), missing_count=len(remaining), portanahung_sync=sync_info)
     summary = payload["groups"].get("portanahung")
     if summary:

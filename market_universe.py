@@ -222,13 +222,16 @@ def large_cap_market_caps(threshold=LARGE_CAP_THRESHOLD, page_size=250):
 PORTANAHUNG_PORTFOLIOS = os.environ.get("PORTANAHUNG_PORTFOLIOS_URL", "http://127.0.0.1:8176/api/portfolios")
 
 
-def portanahung_positions(url=None, timeout=10):
-    """Total shares per symbol across every broker portfolio published by Portanahung."""
+def portanahung_snapshot(url=None, timeout=10):
+    """Holdings (total shares per symbol) plus Portanahung's own latest quotes.
+
+    Quotes come from Portanahung (Marketdata.app SmartMid in trading hours, otherwise
+    its verified completed close), so this app never calls a quote API itself."""
     payload = json.loads(fetch_text(url or PORTANAHUNG_PORTFOLIOS, timeout=timeout))
     portfolios = payload.get("portfolios")
     if not isinstance(portfolios, dict) or not portfolios:
         raise ValueError("Portanahung 持股格式無法辨識")
-    positions = {}
+    positions, quotes = {}, {}
     for holdings in portfolios.values():
         for holding in holdings or []:
             try:
@@ -240,9 +243,24 @@ def portanahung_positions(url=None, timeout=10):
             except (TypeError, ValueError):
                 shares = 0.0
             positions[symbol] = positions.get(symbol, 0.0) + shares
+            price = holding.get("price")
+            as_of = holding.get("priceAsOf")
+            if isinstance(price, (int, float)) and price > 0 and isinstance(as_of, str):
+                quotes[symbol] = dict(price=float(price), day_change=holding.get("dayChange"), as_of=as_of,
+                                      mode=holding.get("priceMode"), updated_at=holding.get("quoteUpdatedAt"))
     if not positions:
         raise ValueError("Portanahung 沒有持股")
-    return dict(sorted(positions.items()))
+    stale = set(payload.get("staleSymbols") or [])
+    for symbol in stale:
+        quotes.pop(symbol, None)
+    return dict(positions=dict(sorted(positions.items())), quotes=quotes,
+                market_open=bool(payload.get("marketOpen")), price_mode=payload.get("priceMode"),
+                retrieved_at=payload.get("retrievedAt"))
+
+
+def portanahung_positions(url=None, timeout=10):
+    """Total shares per symbol across every broker portfolio published by Portanahung."""
+    return portanahung_snapshot(url, timeout)["positions"]
 
 
 def portanahung_symbols(url=None):

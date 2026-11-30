@@ -66,7 +66,7 @@ class LiveSyncTest(unittest.TestCase):
                         json.dumps(results), "{}"))
         store.save_persisted_list(self.path, "portanahung", ["AAPL"])
         self.patches = [mock.patch.object(app, "DB_PATH", self.path),
-                        mock.patch.dict(app.PORTANAHUNG_SYNC, {"at": None, "positions": None, "synced_at": None, "error": None})]
+                        mock.patch.dict(app.PORTANAHUNG_SYNC, {"at": None, "positions": None, "quotes": None, "market": None, "synced_at": None, "error": None})]
         for patcher in self.patches:
             patcher.start()
 
@@ -76,7 +76,9 @@ class LiveSyncTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_live_positions_override_and_cache(self):
-        with mock.patch("market_universe.portanahung_positions", return_value={"AAPL": 5.0, "NEWCO": 1.0}) as fetch:
+        snap = dict(positions={"AAPL": 5.0, "NEWCO": 1.0}, quotes={}, market_open=False, price_mode="completed-close",
+                    retrieved_at=None)
+        with mock.patch("market_universe.portanahung_snapshot", return_value=snap) as fetch:
             payload = self.app.portanahung_scan_payload()
             self.app.portanahung_scan_payload()  # within 30 s: served from cache
         fetch.assert_called_once_with(timeout=2)
@@ -86,11 +88,26 @@ class LiveSyncTest(unittest.TestCase):
         self.assertTrue(payload["portanahung_sync"]["ok"])
 
     def test_failure_falls_back_to_stored_roster(self):
-        with mock.patch("market_universe.portanahung_positions", side_effect=OSError("down")):
+        with mock.patch("market_universe.portanahung_snapshot", side_effect=OSError("down")):
             payload = self.app.portanahung_scan_payload()
         self.assertFalse(payload["portanahung_sync"]["ok"])
         self.assertIsNotNone(payload["portanahung_sync"]["synced_at"])
         self.assertEqual([r["symbol"] for r in payload["rows"]], ["AAPL"])
+
+    def test_live_quote_drives_market_value_only_when_newer(self):
+        quote = dict(price=3.0, day_change=50.0, as_of="2026-11-30", mode="smartmid", updated_at="2026-11-30T15:25:04Z")
+        snap = dict(positions={"AAPL": 5.0}, quotes={"AAPL": quote}, market_open=True, price_mode="smartmid",
+                    retrieved_at="2026-11-30T15:23:47Z")
+        with mock.patch("market_universe.portanahung_snapshot", return_value=snap):
+            row = self.app.portanahung_scan_payload()["rows"][0]
+        self.assertEqual((row["market_value"], row["market_value_basis"], row["live_price"]), (15.0, "live", 3.0))
+        self.assertEqual(row["close"], 2.0)  # signal columns stay on the scanned close
+        self.app.PORTANAHUNG_SYNC["at"] = None
+        snap["quotes"]["AAPL"] = dict(quote, as_of="2026-11-27")  # not newer than the scan: ignore
+        with mock.patch("market_universe.portanahung_snapshot", return_value=snap):
+            row = self.app.portanahung_scan_payload()["rows"][0]
+        self.assertEqual(row["market_value"], 10.0)
+        self.assertNotIn("live_price", row)
 
     def test_default_source_is_local_loopback(self):
         self.assertEqual(market_universe.PORTANAHUNG_PORTFOLIOS, "http://127.0.0.1:8176/api/portfolios")
