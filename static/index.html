@@ -152,6 +152,10 @@
     .scan-chart-wrap{position:relative;height:260px;background:#fff;cursor:pointer}
     .scan-chart-wrap canvas{display:block;width:100%;height:100%}
     .scan-chart-state{position:absolute;inset:0;display:grid;place-items:center;font-size:12px;color:#62717f;background:#f8fafc;padding:12px;text-align:center}
+    .scan-charts-more{display:flex;justify-content:center;padding-top:12px}
+    .scan-charts-more button{width:100%;max-width:360px;padding:10px 14px;font-size:13px;font-weight:650;border-color:#3a5275;background:#162742;color:#dce9fb}
+    .scan-charts-more button:hover:not(:disabled){border-color:#78a9ff;background:#1d355a}
+    .scan-charts-more button:disabled{opacity:.65;cursor:default}
     @media(max-width:720px){.scan-charts-grid{grid-template-columns:1fr;gap:10px}.scan-chart-wrap{height:255px}.scan-charts-legend{gap:5px 10px}}
   </style>
 </head>
@@ -277,6 +281,9 @@
             <span><i class="triangle down-triangle"></i>死叉</span>
           </div>
           <div id="scanChartsGrid" class="scan-charts-grid"></div>
+          <div id="scanChartsMoreWrap" class="scan-charts-more" hidden>
+            <button id="scanChartsMoreBtn" type="button">載入更多 K 線</button>
+          </div>
         </section>
         <details id="scanMissing" hidden><summary></summary><ul></ul></details>
         <p id="scanNotice" class="scanmeta" role="status" hidden></p>
@@ -331,14 +338,16 @@
       drawMarketRows();
     });
     let snapshotRequest = 0, snapshotController = null, snapshotSupported = true;
-    const INLINE_CHART_LIMIT = 20;
+    const INLINE_CHART_BATCH = 20;
     const INLINE_CHART_DAYS_KEY = 'roland777-inline-chart-days';
     let inlineChartDays = Number(localStorage.getItem(INLINE_CHART_DAYS_KEY));
     if (![30, 60, 90, 120].includes(inlineChartDays)) inlineChartDays = 60;
     const inlineChartCache = new Map();
     let inlineChartsRequest = 0, inlineChartsController = null, lastInlineChartRows = [];
+    let inlineChartsShown = 0, inlineChartsLoading = false;
     const scanChartsSection = $('#scanCharts'), scanChartsGrid = $('#scanChartsGrid');
     const scanChartsMeta = $('#scanChartsMeta'), scanChartRanges = $('#scanChartRanges');
+    const scanChartsMoreWrap = $('#scanChartsMoreWrap'), scanChartsMoreBtn = $('#scanChartsMoreBtn');
     const marketBody = $('#marketRows'), scanEmpty = $('#scanEmpty'), scanMeta = $('#scanMeta');
     const scanNotice = $('#scanNotice'), scanRetry = $('#scanRetry');
     const publishTime = new Intl.DateTimeFormat('zh-TW', {
@@ -639,33 +648,27 @@
       }
     }
 
-    async function syncInlineCharts(rows) {
-      const reqId = ++inlineChartsRequest;
-      if (inlineChartsController) inlineChartsController.abort();
-      inlineChartsController = null;
-      if (!snapshot || !rows.length || rows.length > INLINE_CHART_LIMIT) {
-        scanChartsSection.hidden = true;
-        scanChartsGrid.replaceChildren();
-        lastInlineChartRows = [];
-        return;
+    function updateInlineChartsFooter() {
+      const total = lastInlineChartRows.length;
+      const shown = inlineChartsShown;
+      const remaining = Math.max(0, total - shown);
+      const countText = shown < total ? `已顯示 ${shown} / ${total} 檔` : `${total} 檔`;
+      if (inlineChartsLoading) {
+        scanChartsMeta.textContent = `${countText} · 載入 K 線中…`;
+      } else {
+        scanChartsMeta.textContent = `${countText} · ${inlineChartDays} 日線 · ${snapshot?.as_of || ''}`;
       }
-      lastInlineChartRows = rows;
-      scanChartsSection.hidden = false;
-      scanChartsGrid.classList.toggle('single', rows.length === 1);
-      for (const btn of scanChartRanges.querySelectorAll('[data-chart-days]')) {
-        const active = Number(btn.dataset.chartDays) === inlineChartDays;
-        btn.classList.toggle('active', active);
-        btn.setAttribute('aria-pressed', String(active));
+      scanChartsMoreWrap.hidden = remaining <= 0;
+      if (remaining > 0) {
+        const nextCount = Math.min(INLINE_CHART_BATCH, remaining);
+        scanChartsMoreBtn.disabled = inlineChartsLoading;
+        scanChartsMoreBtn.textContent = inlineChartsLoading
+          ? `正在載入 K 線…（${shown} / ${total}）`
+          : `載入下 ${nextCount} 檔 K 線（已顯示 ${shown} / ${total}）`;
       }
-      const showMktVal = $('#marketGroup').value === 'portanahung';
-      const cardBySymbol = new Map();
-      const cards = rows.map(row => {
-        const card = buildInlineChartCard(row, showMktVal);
-        cardBySymbol.set(row.symbol, card);
-        return card;
-      });
-      scanChartsGrid.replaceChildren(...cards);
+    }
 
+    async function fetchInlineChartBatch(rows, cardBySymbol, reqId) {
       const missingSymbols = [];
       for (const row of rows) {
         const key = inlineChartCacheKey(row.symbol);
@@ -676,48 +679,122 @@
         }
       }
       if (!missingSymbols.length) {
-        scanChartsMeta.textContent = `${rows.length} 檔 · ${inlineChartDays} 日線 · ${snapshot.as_of}`;
+        updateInlineChartsFooter();
         return;
       }
 
-      scanChartsMeta.textContent = `${rows.length} 檔 · 載入 K 線中…`;
+      inlineChartsLoading = true;
+      updateInlineChartsFooter();
       const controller = new AbortController();
       inlineChartsController = controller;
       const timeout = setTimeout(() => controller.abort(), 20000);
+      let failed = false;
       try {
-        const params = new URLSearchParams({
-          symbols: missingSymbols.join(','),
-          as_of: snapshot.as_of,
-          days: String(inlineChartDays)
-        });
-        const response = await fetch(`/api/stock-charts?${params.toString()}`, {
-          cache: 'no-store',
-          headers: { Accept: 'application/json' },
-          signal: controller.signal
-        });
-        const isJson = response.headers.get('Content-Type')?.includes('application/json');
-        const data = isJson ? await response.json() : null;
-        if (reqId !== inlineChartsRequest) return;
-        if (!response.ok || !data || typeof data.charts !== 'object') {
-          throw new Error(data?.error || '暫時無法載入 K 線資料');
+        for (let offset = 0; offset < missingSymbols.length; offset += INLINE_CHART_BATCH) {
+          const chunk = missingSymbols.slice(offset, offset + INLINE_CHART_BATCH);
+          const params = new URLSearchParams({
+            symbols: chunk.join(','),
+            as_of: snapshot.as_of,
+            days: String(inlineChartDays)
+          });
+          const response = await fetch(`/api/stock-charts?${params.toString()}`, {
+            cache: 'no-store',
+            headers: { Accept: 'application/json' },
+            signal: controller.signal
+          });
+          const isJson = response.headers.get('Content-Type')?.includes('application/json');
+          const data = isJson ? await response.json() : null;
+          if (reqId !== inlineChartsRequest) return;
+          if (!response.ok || !data || typeof data.charts !== 'object') {
+            throw new Error(data?.error || '暫時無法載入 K 線資料');
+          }
+          for (const symbol of chunk) {
+            const unpacked = unpackCompactChart(data.charts[symbol]);
+            inlineChartCache.set(inlineChartCacheKey(symbol), unpacked);
+            paintInlineCard(cardBySymbol.get(symbol), unpacked);
+          }
+          while (inlineChartCache.size > 800) {
+            inlineChartCache.delete(inlineChartCache.keys().next().value);
+          }
         }
-        if (inlineChartCache.size > 400) inlineChartCache.clear();
-        for (const symbol of missingSymbols) {
-          const unpacked = unpackCompactChart(data.charts[symbol]);
-          inlineChartCache.set(inlineChartCacheKey(symbol), unpacked);
-          paintInlineCard(cardBySymbol.get(symbol), unpacked);
-        }
-        scanChartsMeta.textContent = `${rows.length} 檔 · ${inlineChartDays} 日線 · ${snapshot.as_of}`;
       } catch (error) {
         if (reqId !== inlineChartsRequest || error.name === 'AbortError') return;
+        failed = true;
         for (const symbol of missingSymbols) {
-          paintInlineCard(cardBySymbol.get(symbol), null, error.message || '暫時無法載入 K 線');
+          if (!inlineChartCache.has(inlineChartCacheKey(symbol))) {
+            paintInlineCard(cardBySymbol.get(symbol), null, error.message || '暫時無法載入 K 線');
+          }
         }
-        scanChartsMeta.textContent = `${rows.length} 檔 · K 線載入失敗`;
       } finally {
         clearTimeout(timeout);
-        if (reqId === inlineChartsRequest) inlineChartsController = null;
+        if (reqId === inlineChartsRequest) {
+          inlineChartsController = null;
+          inlineChartsLoading = false;
+          updateInlineChartsFooter();
+          if (failed) {
+            const total = lastInlineChartRows.length;
+            const shown = inlineChartsShown;
+            scanChartsMeta.textContent = `${shown < total ? `已顯示 ${shown} / ${total} 檔` : `${total} 檔`} · K 線載入失敗`;
+          }
+        }
       }
+    }
+
+    async function syncInlineCharts(rows, { keepShown = false } = {}) {
+      const reqId = ++inlineChartsRequest;
+      if (inlineChartsController) inlineChartsController.abort();
+      inlineChartsController = null;
+      inlineChartsLoading = false;
+      if (!snapshot || !rows.length) {
+        scanChartsSection.hidden = true;
+        scanChartsMoreWrap.hidden = true;
+        scanChartsGrid.replaceChildren();
+        lastInlineChartRows = [];
+        inlineChartsShown = 0;
+        return;
+      }
+      lastInlineChartRows = rows;
+      inlineChartsShown = keepShown
+        ? Math.min(rows.length, Math.max(INLINE_CHART_BATCH, inlineChartsShown))
+        : Math.min(rows.length, INLINE_CHART_BATCH);
+      scanChartsSection.hidden = false;
+      scanChartsGrid.classList.toggle('single', rows.length === 1);
+      for (const btn of scanChartRanges.querySelectorAll('[data-chart-days]')) {
+        const active = Number(btn.dataset.chartDays) === inlineChartDays;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+      const initialRows = rows.slice(0, inlineChartsShown);
+      const showMktVal = $('#marketGroup').value === 'portanahung';
+      const cardBySymbol = new Map();
+      const cards = initialRows.map(row => {
+        const card = buildInlineChartCard(row, showMktVal);
+        cardBySymbol.set(row.symbol, card);
+        return card;
+      });
+      scanChartsGrid.replaceChildren(...cards);
+      updateInlineChartsFooter();
+      await fetchInlineChartBatch(initialRows, cardBySymbol, reqId);
+    }
+
+    async function loadMoreInlineCharts() {
+      if (inlineChartsLoading || !snapshot || inlineChartsShown >= lastInlineChartRows.length) return;
+      const reqId = inlineChartsRequest;
+      const start = inlineChartsShown;
+      const end = Math.min(lastInlineChartRows.length, start + INLINE_CHART_BATCH);
+      const nextRows = lastInlineChartRows.slice(start, end);
+      inlineChartsShown = end;
+      const showMktVal = $('#marketGroup').value === 'portanahung';
+      const cardBySymbol = new Map();
+      const fragment = document.createDocumentFragment();
+      for (const row of nextRows) {
+        const card = buildInlineChartCard(row, showMktVal);
+        cardBySymbol.set(row.symbol, card);
+        fragment.append(card);
+      }
+      scanChartsGrid.append(fragment);
+      updateInlineChartsFooter();
+      await fetchInlineChartBatch(nextRows, cardBySymbol, reqId);
     }
 
     function attemptNotice(attempt) {
@@ -881,8 +958,17 @@
       if (![30, 60, 90, 120].includes(days) || days === inlineChartDays) return;
       inlineChartDays = days;
       localStorage.setItem(INLINE_CHART_DAYS_KEY, String(days));
-      if (lastInlineChartRows.length) void syncInlineCharts(lastInlineChartRows);
+      if (lastInlineChartRows.length) void syncInlineCharts(lastInlineChartRows, { keepShown: true });
     });
+    scanChartsMoreBtn.addEventListener('click', () => void loadMoreInlineCharts());
+    if ('IntersectionObserver' in window) {
+      const inlineChartsObserver = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting) && !scanChartsSection.hidden && !scanChartsMoreWrap.hidden) {
+          void loadMoreInlineCharts();
+        }
+      }, { rootMargin: '240px 0px' });
+      inlineChartsObserver.observe(scanChartsMoreWrap);
+    }
     scanRetry.addEventListener('click', () => loadMarketSnapshot());
     loadMarketSnapshot();
     let detailData=null,detailDays=60;
