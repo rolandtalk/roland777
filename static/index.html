@@ -673,7 +673,7 @@
       for (const row of rows) {
         const key = inlineChartCacheKey(row.symbol);
         if (inlineChartCache.has(key)) {
-          paintInlineCard(cardBySymbol.get(row.symbol), inlineChartCache.get(row.symbol));
+          paintInlineCard(cardBySymbol.get(row.symbol), inlineChartCache.get(key));
         } else {
           missingSymbols.push(row.symbol);
         }
