@@ -32,3 +32,10 @@ class UniverseTests(unittest.TestCase):
         query, = screen.call_args.args
         self.assertEqual(query.to_dict()["operands"][1]["operator"], "OR")
         self.assertEqual(screen.call_args.kwargs, dict(size=2, sortField="intradaymarketcap", sortAsc=False))
+
+    def test_market_lists_csv_uses_independent_roland777_sheet(self):
+        self.assertIn("1msS_7fXj5WglcniWO-_R-121lUq6jL5ItLEwptccC84", universe.MARKET_LISTS_CSV)
+        self.assertNotIn("1miH6Rv7AS0xI8bxM-9X-kHTErM3SuPmx-55xh4-nj28", universe.MARKET_LISTS_CSV)
+        sample = "美股觀察名單,美股ETF名單\nQQQ,AIQ\nTSM,\n"
+        self.assertEqual(universe.symbols_from_column(sample, "美股觀察名單", "觀察清單"), ["QQQ", "TSM"])
+        self.assertEqual(universe.symbols_from_column(sample, "美股ETF名單", "ETF清單"), ["AIQ"])

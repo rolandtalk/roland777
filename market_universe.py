@@ -12,7 +12,10 @@ import urllib.request
 import yfinance as yf
 
 
-MARKET_LISTS_CSV = "https://docs.google.com/spreadsheets/d/1miH6Rv7AS0xI8bxM-9X-kHTErM3SuPmx-55xh4-nj28/export?format=csv&gid=0"
+MARKET_LISTS_CSV = os.environ.get(
+    "ROLAND777_MARKET_LISTS_CSV",
+    "https://docs.google.com/spreadsheets/d/1msS_7fXj5WglcniWO-_R-121lUq6jL5ItLEwptccC84/export?format=csv&gid=0",
+)
 SP500_PAGE = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SP500_MIRROR = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 MIDCAP400_PAGE = "https://en.wikipedia.org/wiki/List_of_S%26P_400_companies"
