@@ -16,6 +16,10 @@ MARKET_LISTS_CSV = os.environ.get(
     "ROLAND777_MARKET_LISTS_CSV",
     "https://docs.google.com/spreadsheets/d/1msS_7fXj5WglcniWO-_R-121lUq6jL5ItLEwptccC84/export?format=csv&gid=0",
 )
+REVERSAL_ALERT_CSV = os.environ.get(
+    "ROLAND777_REVERSAL_ALERT_CSV",
+    "https://docs.google.com/spreadsheets/d/1Rq-qt_rg6JiGX63xOcr2pvR-HWoILhL2fqeOrrO37Og/export?format=csv&gid=550955253",
+)
 SP500_PAGE = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SP500_MIRROR = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 MIDCAP400_PAGE = "https://en.wikipedia.org/wiki/List_of_S%26P_400_companies"
@@ -67,6 +71,42 @@ def watchlist_symbols(source, list_name="觀察清單"):
     if column is None:
         raise ValueError(f"{list_name}缺少股票代號欄")
     return symbols_from_column(source, column, list_name)
+
+
+def reversal_alert_symbols_from_csv(source, list_name="Reversal Alert"):
+    """Parse active tickers from the Reversal Alert Google Sheet CSV."""
+    reader = csv.DictReader(io.StringIO(source))
+    fields = {name.strip().casefold(): name for name in reader.fieldnames or []}
+    symbol_col = next((fields[k] for k in ("symbol", "ticker", "代號", "股票代號") if k in fields), None)
+    if symbol_col is None:
+        raise ValueError(f"{list_name}缺少股票代號欄")
+    active_col = fields.get("active")
+    symbols = []
+    for number, row in enumerate(reader, start=2):
+        if active_col is not None:
+            active = (row.get(active_col) or "").strip().casefold()
+            if active in {"false", "0", "no", "f", "n"}:
+                continue
+        value = (row.get(symbol_col) or "").strip()
+        if not value:
+            continue
+        try:
+            symbols.append(yahoo_symbol(value))
+        except ValueError:
+            logging.warning("%s 第 %d 列的股票代號無法辨識：%r", list_name, number, value)
+    return list(dict.fromkeys(symbols))
+
+
+def reversal_alert_symbols(url=None):
+    return reversal_alert_symbols_from_csv(fetch_text(url or REVERSAL_ALERT_CSV))
+
+
+def optional_reversal_alert_symbols():
+    try:
+        return reversal_alert_symbols()
+    except Exception as exc:  # never block the market scan on an external sheet
+        logging.warning("Reversal Alert sheet unavailable: %s", exc)
+        return []
 
 
 def validate_sp500(values):
@@ -295,5 +335,6 @@ def load_universe():
         "energy": AI_POWER_SYMBOLS.copy(),
         "sheet": symbols_from_column(market_lists, "美股觀察名單", "觀察清單"),
         "etf": symbols_from_column(market_lists, "美股ETF名單", "ETF清單"),
+        "reversal_alert": optional_reversal_alert_symbols(),
         "portanahung": optional_portanahung_symbols(),
     }

@@ -41,6 +41,7 @@ def run_if_due(db_path: Path, now: datetime):
 
 
 PORTANAHUNG_MAX_AGE = timedelta(minutes=5)
+REVERSAL_ALERT_MAX_AGE = timedelta(minutes=15)
 
 
 def refresh_portanahung_if_stale(db_path: Path, now: datetime):
@@ -69,6 +70,33 @@ def refresh_portanahung_if_stale(db_path: Path, now: datetime):
     return len(symbols)
 
 
+def refresh_reversal_alert_if_stale(db_path: Path, now: datetime):
+    """Mirror active tickers from the Reversal Alert Google Sheet; keep the last good copy on failure."""
+    from market_scan_store import persisted_list_updated_at, save_persisted_list
+    from market_universe import reversal_alert_symbols
+
+    updated = persisted_list_updated_at(db_path, "reversal_alert")
+    if updated is not None and now - updated < REVERSAL_ALERT_MAX_AGE:
+        return None
+    try:
+        symbols = reversal_alert_symbols()
+    except Exception as exc:
+        print(f"Reversal Alert refresh failed: {type(exc).__name__}: {exc}", flush=True)
+        return None
+    if not symbols:
+        print("Reversal Alert refresh returned 0 symbols; keeping previous roster", flush=True)
+        return None
+    save_persisted_list(db_path, "reversal_alert", symbols)
+    try:
+        from market_scan_store import backfill_symbols
+        added = backfill_symbols(db_path, symbols, skip_missing=True)
+        if added:
+            print(f"Backfilled {added} Reversal Alert symbols into the latest session", flush=True)
+    except Exception as exc:
+        print(f"Reversal Alert backfill failed: {type(exc).__name__}: {exc}", flush=True)
+    return len(symbols)
+
+
 def refresh_market_caps_if_stale(db_path: Path, now: datetime):
     """Keep the >= $10B market-cap roster fresh; failures never block the price scan."""
     from market_scan_store import market_caps_stale, refresh_market_caps
@@ -91,6 +119,9 @@ if __name__ == "__main__":
     holdings = refresh_portanahung_if_stale(db_path, now)
     if holdings is not None:
         print(f"Portanahung holdings refreshed ({holdings} symbols)", flush=True)
+    reversal = refresh_reversal_alert_if_stale(db_path, now)
+    if reversal is not None:
+        print(f"Reversal Alert refreshed ({reversal} symbols)", flush=True)
     result = run_if_due(db_path, now)
     if result is not None:
         print(f"Market scan {result['as_of']} {result['phase']} {result['status']} "

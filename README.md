@@ -9,6 +9,7 @@
 - **Mk Cap >10B 開關**（預設開啟）：只顯示市值逾 100 億美元的股票。
 - **Portanahung 持股** 股票區塊：每次重新整理經 Pi 本機 `127.0.0.1:8176` 同步 [Portanahung](https://github.com/rolandtalk/portanahung2026apr) 持股，「漲跌$」欄改為持股市值 **MktVal**。
 - 獨立的 **觀察清單與 ETF清單** Google Sheet（不與 Denny777 共用；可用 `ROLAND777_MARKET_LISTS_CSV` 覆寫 CSV 匯出網址）。
+- **Reversal Alert** 股票區塊：讀取 [Reversal Alert Google Sheet](https://docs.google.com/spreadsheets/d/1Rq-qt_rg6JiGX63xOcr2pvR-HWoILhL2fqeOrrO37Og/edit?usp=sharing) `symbols` 分頁中未停用（`active` 非 `FALSE`）的代號，排程每 15 分鐘同步並補抓最新交易日行情（可用 `ROLAND777_REVERSAL_ALERT_CSV` 覆寫 CSV 匯出網址）。
 - 個股詳細資料底部的 **View on CNBC / Stockcharts / Seeking Alpha** 按鈕。
 - 掃描列表下方自動顯示完整 **K 線總覽**卡片（含 K 線、MA5/20/60/120、成交量與 MACD，支援 30/60/90/120 日切換）；超過 20 檔時先載入前 20 檔，捲動到底部或點擊按鈕即以每次 20 檔分批接續載入（經 `/api/stock-charts`）。
 - 金色 Roland777 圖示（`python scripts/make_icons.py` 重新產生，需 Pillow）。
@@ -46,7 +47,7 @@ python -m flask --app app run --host 127.0.0.1 --port 5005
 - 120 個交易日 MACD(12,26,9) 歷史圖與個股詳情；個股 K 線上的 MA5/20/60/120 使用相應交易日的收盤價平均。
 - 有效金叉：在最近 120 個交易日內的 MACD 零軸下方走勢段，黑線創出該段新低後，再向上穿越訊號線；若之後再創更低點，先前金叉候選作廢。有效死叉反向判定：在零軸上方走勢段創新高後，黑線向下穿越訊號線；若之後再創更高點，先前死叉候選作廢。個股圖表中金叉及死叉合計只標出目前顯示範圍內最新兩次有效訊號。
 - 若最近 3 個交易日內同時出現同一組相反訊號（正轉負／負轉正，或死叉／金叉），掃描列表及個股訊號卡只顯示日期較新的訊號。
-- 美股收盤掃描涵蓋 S&P 500、S&P MidCap 400、道瓊工業、羅素2000、醫療保健前 50、金融前 10、電信營運商前 10、消費品前 50、AI電力（CEG、VST、TLN、NRG、NEE、AEP、SO、FE、DUK、GEV、BE、ETN、PWR、XLU、GRID）、Nasdaq 掛牌股票（排除 ETF、測試代號、權證、優先股等非普通股，以及與 S&P 500 重複的代號），以及 [觀察清單與 ETF清單](https://docs.google.com/spreadsheets/d/1msS_7fXj5WglcniWO-_R-121lUq6jL5ItLEwptccC84/edit?usp=sharing)。S&P 500、S&P MidCap 400 及道瓊成分來自目前成分表；羅素2000以 iShares IWM 的 Equity 持股作為免費、定期更新的名單代理（ETF 可能不會逐一持有指數全部成分，實際筆數依基金持股變動）。Nasdaq 名單來自 Nasdaq Trader，每日載入且會隨掛牌變動；實際數量依名單變動。兩個 Google Sheet 清單分別讀取「美股觀察名單」與「美股ETF名單」欄下的代號；各分類保留成員資格，同一代號每天合併掃描一次。消費品合計防禦性與循環性消費類股。Nasdaq、羅素2000及「全部（合併去重）」列表每頁顯示 500 檔。
+- 美股收盤掃描涵蓋 S&P 500、S&P MidCap 400、道瓊工業、羅素2000、醫療保健前 50、金融前 10、電信營運商前 10、消費品前 50、AI電力（CEG、VST、TLN、NRG、NEE、AEP、SO、FE、DUK、GEV、BE、ETN、PWR、XLU、GRID）、Nasdaq 掛牌股票（排除 ETF、測試代號、權證、優先股等非普通股，以及與 S&P 500 重複的代號），以及 [觀察清單與 ETF清單](https://docs.google.com/spreadsheets/d/1msS_7fXj5WglcniWO-_R-121lUq6jL5ItLEwptccC84/edit?usp=sharing)、[Reversal Alert](https://docs.google.com/spreadsheets/d/1Rq-qt_rg6JiGX63xOcr2pvR-HWoILhL2fqeOrrO37Og/edit?usp=sharing)。S&P 500、S&P MidCap 400 及道瓊成分來自目前成分表；羅素2000以 iShares IWM 的 Equity 持股作為免費、定期更新的名單代理（ETF 可能不會逐一持有指數全部成分，實際筆數依基金持股變動）。Nasdaq 名單來自 Nasdaq Trader，每日載入且會隨掛牌變動；實際數量依名單變動。兩個 Google Sheet 清單分別讀取「美股觀察名單」與「美股ETF名單」欄下的代號；各分類保留成員資格，同一代號每天合併掃描一次。消費品合計防禦性與循環性消費類股。Nasdaq、羅素2000及「全部（合併去重）」列表每頁顯示 500 檔。
 - 爆大量（取最近 5 個交易日中成交量最大的日期；此前 60 個交易日作為基準，先扣除其中最高量與次高量，再以其餘 58 日計算平均量；該日成交量須大於此平均量的 1.5 倍）、MACD 零軸翻轉、黃金／死亡交叉及組合篩選。掃描表的四種 MACD 訊號只顯示最近 3 個交易日內最新一次訊號的日期，沒有訊號時留白；組合篩選要求爆量日與 MACD 訊號日相同。
 - 行情由排程在每日初掃與複核時透過 yfinance / Yahoo Finance 抓取並寫入 SQLite；首頁、持股報價、提醒及個股詳細資料只讀資料庫，盤中查詢不會即時呼叫 Yahoo。個股 K 線及移動平均需要初掃／複核已保存該代號的完整 OHLCV 日線。已加入「我的持股」的代號會納入下一次排程掃描；不在任何掃描名單或持股中的新查詢代號，必須先加入名單並等到排程抓取後才能顯示詳細資料。
 
