@@ -663,6 +663,181 @@ def macd_history(symbol):
         return jsonify({"error": market_error(exc)}), 400
 
 
+MAX_BATCH_CHART_SYMBOLS = 20
+
+
+def _qualifying_macd_crosses_seq(macd, signal):
+    """Pure-Python equivalent of market_scan_store.qualifying_macd_crosses."""
+    result = {"golden": [], "death": []}
+    if len(macd) != len(signal) or len(macd) < 2:
+        return result
+    side = -1 if macd[0] <= 0 else 1
+    extreme_index = 0
+    extreme_value = macd[0]
+    candidate = None
+
+    def finish():
+        if candidate is not None:
+            result["golden" if side < 0 else "death"].append(candidate)
+
+    for index in range(1, len(macd)):
+        current_macd = macd[index]
+        current_signal = signal[index]
+        current_side = -1 if current_macd <= 0 else 1
+        if current_side != side:
+            finish()
+            side = current_side
+            extreme_index = index
+            extreme_value = current_macd
+            candidate = None
+            continue
+        makes_new_extreme = current_macd < extreme_value if side < 0 else current_macd > extreme_value
+        if makes_new_extreme:
+            extreme_index = index
+            extreme_value = current_macd
+            candidate = None
+        if index <= extreme_index:
+            continue
+        previous_macd = macd[index - 1]
+        previous_signal = signal[index - 1]
+        if side < 0 and previous_macd <= previous_signal and current_macd > current_signal:
+            candidate = index
+        elif side > 0 and previous_macd >= previous_signal and current_macd < current_signal:
+            candidate = index
+    finish()
+    return result
+
+
+def _build_compact_chart(rows_desc, session_iso, days):
+    """Build compact OHLCV + MA5/20/60/120 + MACD chart data without pandas overhead."""
+    if not rows_desc or rows_desc[0]["day"] != session_iso or len(rows_desc) < market_scan_store.MINIMUM_PRICE_BARS:
+        return None
+    rows = list(reversed(rows_desc))
+    closes = []
+    parsed = []
+    for row in rows:
+        vals = (row["open"], row["high"], row["low"], row["close"], row["volume"])
+        if any(v is None for v in vals):
+            return None
+        o, h, lo, c, vol = (float(v) for v in vals)
+        if not (math.isfinite(o) and math.isfinite(h) and math.isfinite(lo) and math.isfinite(c) and math.isfinite(vol)):
+            return None
+        closes.append(c)
+        parsed.append((row["day"], o, h, lo, c, vol))
+
+    n = len(closes)
+    a12, a26, a9 = 2.0 / 13.0, 2.0 / 27.0, 2.0 / 10.0
+    e12 = e26 = closes[0]
+    macds = [0.0] * n
+    for i, c in enumerate(closes):
+        if i:
+            e12 = c * a12 + e12 * (1.0 - a12)
+            e26 = c * a26 + e26 * (1.0 - a26)
+        macds[i] = e12 - e26
+    sig = macds[0]
+    signals = [0.0] * n
+    for i, m in enumerate(macds):
+        if i:
+            sig = m * a9 + sig * (1.0 - a9)
+        signals[i] = sig
+
+    cross_window = min(n, market_scan_store.MACD_CROSS_WINDOW)
+    cross_offset = n - cross_window
+    qualifying = _qualifying_macd_crosses_seq(macds[cross_offset:], signals[cross_offset:])
+    golden_days = {parsed[cross_offset + idx][0] for idx in qualifying["golden"]}
+    death_days = {parsed[cross_offset + idx][0] for idx in qualifying["death"]}
+
+    prefix = [0.0] * (n + 1)
+    for i, c in enumerate(closes):
+        prefix[i + 1] = prefix[i] + c
+
+    start = max(0, n - days)
+    bars = []
+    for i in range(start, n):
+        day, o, h, lo, c, vol = parsed[i]
+        ma5 = round((prefix[i + 1] - prefix[i - 4]) / 5.0, 4) if i >= 4 else None
+        ma20 = round((prefix[i + 1] - prefix[i - 19]) / 20.0, 4) if i >= 19 else None
+        ma60 = round((prefix[i + 1] - prefix[i - 59]) / 60.0, 4) if i >= 59 else None
+        ma120 = round((prefix[i + 1] - prefix[i - 119]) / 120.0, 4) if i >= 119 else None
+        bars.append([
+            day, round(o, 4), round(h, 4), round(lo, 4), round(c, 4), int(round(vol)),
+            round(macds[i], 5), round(signals[i], 5), ma5, ma20, ma60, ma120,
+        ])
+
+    events = []
+    for i in range(max(1, start), n):
+        day = parsed[i][0]
+        if day in golden_days:
+            events.append(["golden", day])
+        if day in death_days:
+            events.append(["death", day])
+        if macds[i - 1] <= 0 < macds[i]:
+            events.append(["positive", day])
+        if macds[i - 1] >= 0 > macds[i]:
+            events.append(["negative", day])
+    events.reverse()
+    return {"date": parsed[-1][0], "bars": bars, "events": events}
+
+
+@app.get("/api/stock-charts")
+def stock_charts_batch():
+    try:
+        raw_symbols = request.args.get("symbols", "")
+        symbols = []
+        seen = set()
+        for part in raw_symbols.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            symbol = valid_symbol(part)
+            if symbol not in seen:
+                seen.add(symbol)
+                symbols.append(symbol)
+        if not symbols:
+            raise ValueError("請提供至少一個股票代號。")
+        if len(symbols) > MAX_BATCH_CHART_SYMBOLS:
+            raise ValueError(f"單次最多查詢 {MAX_BATCH_CHART_SYMBOLS} 檔股票圖表。")
+        raw_days = request.args.get("days", "60")
+        try:
+            days = int(raw_days)
+        except ValueError:
+            raise ValueError("顯示天數須為整數。") from None
+        days = max(15, min(market_scan_store.PRICE_WINDOW, days))
+        raw_as_of = (request.args.get("as_of") or "").strip()
+        if raw_as_of:
+            try:
+                session = date.fromisoformat(raw_as_of)
+            except ValueError:
+                raise ValueError("資料日期須為 YYYY-MM-DD。") from None
+        else:
+            session = market_scan_store.latest_completed_session(DB_PATH) or latest_due_session(datetime.now(timezone.utc))
+        session_iso = session.isoformat()
+        charts = {}
+        missing = []
+        with connect() as db:
+            bar_cols = {row["name"] for row in db.execute("PRAGMA table_info(market_bars)").fetchall()}
+            has_ohlc = {"open", "high", "low", "close", "volume"}.issubset(bar_cols)
+            if has_ohlc:
+                for symbol in symbols:
+                    rows = db.execute(
+                        "SELECT day,open,high,low,close,volume FROM market_bars "
+                        "WHERE symbol=? AND day<=? ORDER BY day DESC LIMIT ?",
+                        (symbol, session_iso, market_scan_store.PRICE_WINDOW),
+                    ).fetchall()
+                    chart = _build_compact_chart(rows, session_iso, days)
+                    if chart is None:
+                        missing.append(symbol)
+                    else:
+                        charts[symbol] = chart
+            else:
+                missing = list(symbols)
+        return jsonify({"as_of": session_iso, "days": days, "charts": charts, "missing": missing})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except sqlite3.Error:
+        return jsonify({"error": "暫時無法讀取日線圖表資料。"}), 503
+
+
 @app.get("/api/stock-detail/<symbol>")
 def stock_detail(symbol):
     try:

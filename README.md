@@ -10,6 +10,7 @@
 - **Portanahung 持股** 股票區塊：每次重新整理經 Pi 本機 `127.0.0.1:8176` 同步 [Portanahung](https://github.com/rolandtalk/portanahung2026apr) 持股，「漲跌$」欄改為持股市值 **MktVal**。
 - 獨立的 **觀察清單與 ETF清單** Google Sheet（不與 Denny777 共用；可用 `ROLAND777_MARKET_LISTS_CSV` 覆寫 CSV 匯出網址）。
 - 個股詳細資料底部的 **View on CNBC / Stockcharts / Seeking Alpha** 按鈕。
+- 掃描結果為 1–20 檔時，列表下方自動顯示完整 **K 線總覽**卡片（含 K 線、MA5/20/60/120、成交量與 MACD，支援 30/60/90/120 日切換，經批次 `/api/stock-charts` 單次載入）。
 - 金色 Roland777 圖示（`python scripts/make_icons.py` 重新產生，需 Pillow）。
 
 上游更新可用 `git fetch upstream && git merge upstream/main` 合併（`upstream` 指向 Denny777）。
