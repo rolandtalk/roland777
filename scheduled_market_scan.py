@@ -1,4 +1,4 @@
-"""Publish preliminary and confirmation scans after the official US equity close."""
+"""Publish intraday, preliminary, and confirmation scans around US equity sessions."""
 
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -9,6 +9,10 @@ import exchange_calendars as xcals
 
 
 NEW_YORK = ZoneInfo("America/New_York")
+INTRADAY_START_DELAY = timedelta(minutes=5)
+INTRADAY_REFRESH_INTERVAL = timedelta(
+    minutes=max(5, int(os.environ.get("ROLAND777_INTRADAY_INTERVAL_MINUTES") or 30))
+)
 PRELIMINARY_DELAY = timedelta(minutes=20)
 CONFIRMATION_DELAY = timedelta(minutes=60)
 
@@ -25,16 +29,47 @@ def _latest_due_close(now: datetime) -> datetime:
 
 
 def latest_due_session(now: datetime) -> date:
-    """Return the most recent session eligible for its preliminary scan."""
+    """Return the most recent closed session eligible for its preliminary scan."""
     return _latest_due_close(now).date()
+
+
+def intraday_session(now: datetime) -> date | None:
+    """Return today's US trading session during regular hours (up to the preliminary scan)."""
+    if now.utcoffset() is None:
+        raise ValueError("now must include a timezone")
+    now_utc = now.astimezone(timezone.utc)
+    ny_today = now_utc.astimezone(NEW_YORK).date()
+    market = xcals.get_calendar("XNYS")
+    day_label = ny_today.isoformat()
+    if not market.is_session(day_label):
+        return None
+    session_open = market.session_open(day_label)
+    session_close = market.session_close(day_label)
+    if session_open + INTRADAY_START_DELAY <= now_utc < session_close + PRELIMINARY_DELAY:
+        return ny_today
+    return None
+
+
+def scheduled_target(now: datetime) -> tuple[date, str]:
+    """Return (session_date, phase) due at the given aware timestamp."""
+    active = intraday_session(now)
+    if active is not None:
+        return active, "intraday"
+    close = _latest_due_close(now)
+    phase = "confirmation" if now.astimezone(timezone.utc) >= close + CONFIRMATION_DELAY else "preliminary"
+    return close.date(), phase
 
 
 def run_if_due(db_path: Path, now: datetime):
     from market_scan_store import needs_scheduled_scan, run_scan
 
-    close = _latest_due_close(now)
-    target = close.date()
-    phase = "confirmation" if now.astimezone(timezone.utc) >= close + CONFIRMATION_DELAY else "preliminary"
+    target, phase = scheduled_target(now)
+    if phase == "intraday":
+        if not needs_scheduled_scan(
+            db_path, target, phase="intraday", now=now, intraday_interval=INTRADAY_REFRESH_INTERVAL
+        ):
+            return None
+        return run_scan(db_path, target, phase="intraday")
     if not needs_scheduled_scan(db_path, target, phase=phase):
         return None
     return run_scan(db_path, target, phase=phase)

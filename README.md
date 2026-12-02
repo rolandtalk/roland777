@@ -6,6 +6,7 @@
 
 本專案由 [dennyroland/Denny777](https://github.com/dennyroland/Denny777) 複製而來，另外加入：
 
+- **美股盤中掃描**：美股開盤 5 分鐘後（美東 09:35）每 30 分鐘透過排程抓取當日盤中 OHLCV 更新表列、K 線、MACD 與訊號（標示為「盤中」，可用 `ROLAND777_INTRADAY_INTERVAL_MINUTES` 調整間隔），收盤後再由初掃與複核覆寫為正式收盤行情。
 - **Mk Cap >10B 開關**（預設開啟）：只顯示市值逾 100 億美元的股票。
 - **Portanahung 持股** 股票區塊：每次重新整理經 Pi 本機 `127.0.0.1:8176` 同步 [Portanahung](https://github.com/rolandtalk/portanahung2026apr) 持股，「漲跌$」欄改為持股市值 **MktVal**。
 - 獨立的 **觀察清單與 ETF清單** Google Sheet（不與 Denny777 共用；可用 `ROLAND777_MARKET_LISTS_CSV` 覆寫 CSV 匯出網址）。
@@ -87,7 +88,7 @@ curl -fsS http://127.0.0.1:5005/healthz
 
 手動觸發檢查可執行 `systemctl --user start roland777-deploy.service`。在 ropihung 查看最近紀錄可執行 `journalctl _SYSTEMD_USER_UNIT=roland777-deploy.service -n 50 --no-pager`。
 
-`roland777-market-scan.timer` 每 5 分鐘檢查一次 NYSE 日曆，只會在交易日收盤後 20 分鐘開始初掃、60 分鐘開始複核；一般為美東 16:20、17:00，13:00 提早收盤時為 13:20、14:00。若初掃耗時較久，服務完成後會在下一個 5 分鐘檢查點接續複核。行情逐檔處理，缺少個別代號不會阻擋其他已取得行情發布；缺漏代號保留為待補並在後續執行中重試。初掃與複核會保存 OHLCV 日線；舊資料庫缺少 OHLC 時，排程會重新抓取完整歷史以補足，網頁查詢不會觸發抓取。複核重新抓取名單行情；若 Yahoo 回傳的歷史資料較短，只有在重疊日期及收盤價吻合時才以快取的舊資料補齊歷史區段。主機恢復後會檢查最近到期的階段。手動檢查可用 `systemctl --user start roland777-market-scan.service`，實際發布結果可查 `/api/market-scan/latest`。選擇特定歷史日期與分類的例子為 `/api/market-scan?as_of=2026-11-18&group=sheet`。
+`roland777-market-scan.timer` 每 5 分鐘檢查一次 NYSE 日曆：交易日開盤後 5 分鐘起（美東 09:35）每 30 分鐘執行一次盤中掃描更新當日行情（可用 `ROLAND777_INTRADAY_INTERVAL_MINUTES` 調整間隔）；收盤後 20 分鐘開始初掃、60 分鐘開始複核（一般為美東 16:20、17:00，13:00 提早收盤時為 13:20、14:00），並以正式收盤行情覆寫盤中快照。若初掃耗時較久，服務完成後會在下一個 5 分鐘檢查點接續複核。行情逐檔處理，缺少個別代號不會阻擋其他已取得行情發布；缺漏代號保留為待補並在後續執行中重試。盤中、初掃與複核會保存 OHLCV 日線；舊資料庫缺少 OHLC 時，排程會重新抓取完整歷史以補足，網頁查詢不會觸發抓取。複核重新抓取名單行情；若 Yahoo 回傳的歷史資料較短，只有在先前交易日的重疊日期及收盤價吻合時才以快取的舊資料補齊歷史區段。主機恢復後會檢查最近到期的階段。手動檢查可用 `systemctl --user start roland777-market-scan.service`，實際發布結果可查 `/api/market-scan/latest`。選擇特定歷史日期與分類的例子為 `/api/market-scan?as_of=2026-11-18&group=sheet`。
 
 持股匯入表的設定和正式 SQLite 資料庫存放在 Pi 上。行情與訊號僅供資訊參考。
 

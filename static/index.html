@@ -186,7 +186,7 @@
           <div><dt>股票觀察清單</dt><dd><a href="https://docs.google.com/spreadsheets/d/1msS_7fXj5WglcniWO-_R-121lUq6jL5ItLEwptccC84/edit?usp=sharing" target="_blank" rel="noopener noreferrer">股票與 ETF 觀察清單（Google Sheet）</a></dd></div>
           <div><dt>Reversal Alert 清單</dt><dd><a href="https://docs.google.com/spreadsheets/d/1Rq-qt_rg6JiGX63xOcr2pvR-HWoILhL2fqeOrrO37Og/edit?usp=sharing" target="_blank" rel="noopener noreferrer">Reversal Alert 股票清單（Google Sheet）</a>（讀取 <code>symbols</code> 分頁中未停用的代號，排程每 15 分鐘同步並補抓新代號行情）</dd></div>
           <div><dt>Portanahung 持股同步</dt><dd>每次開啟或重新整理頁面、切換到「Portanahung 持股」區塊，或 App 回到前景時，伺服器透過 Pi 本機連線 <code>http://127.0.0.1:8176/api/portfolios</code> 讀取 <a href="https://github.com/rolandtalk/portanahung2026apr" target="_blank" rel="noopener noreferrer">Portanahung</a> 各帳戶（CUB、PSC、DBS、FT）持股，不經公開 tunnel。只使用代號、合計股數與 Portanahung 已取得的報價：交易時段 MktVal ＝ 股數 × 即時價（Marketdata.app SmartMid，金色數字），收盤後至晚間掃描發布前用當日收盤價，其餘時間用掃描收盤價；訊號欄位一律以日線收盤計算。30 秒內重複刷新沿用同一份資料。新增的持股約 5 分鐘內由排程補抓行情；讀取失敗時顯示上一份成功同步的版本，並在摘要列標示同步時間。</dd></div>
-          <div><dt>日線行情資料</dt><dd>正式站透過 <a href="https://ranaroussi.github.io/yfinance/" target="_blank" rel="noopener noreferrer">yfinance</a> 取得 <a href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">Yahoo Finance</a> 行情。</dd></div>
+          <div><dt>日線行情資料</dt><dd>正式站透過 <a href="https://ranaroussi.github.io/yfinance/" target="_blank" rel="noopener noreferrer">yfinance</a> 取得 <a href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">Yahoo Finance</a> 行情：美股開盤後每 30 分鐘更新當日盤中資料，收盤後再以初掃與複核覆寫為正式收盤行情。</dd></div>
         </dl>
       </div>
     </dialog>
@@ -244,7 +244,7 @@
           <table class="scan-table" aria-label="美股訊號掃描結果">
             <thead><tr>
               <th><button data-sort="symbol" title="股票代碼">代號</button></th>
-              <th><button data-sort="close" title="收盤價">收盤</button></th>
+              <th><button id="closeHeader" data-sort="close" title="收盤價">收盤</button></th>
               <th><button id="changeHeader" data-sort="change_amount" title="漲跌金額（美元）">漲跌$</button></th>
               <th><button data-sort="change_pct" title="漲跌幅">%</button></th>
               <th><button data-sort="golden" title="近 3 個交易日內的黃金交叉日期，無訊號留白">金叉</button></th>
@@ -451,10 +451,16 @@
       const all = group === 'all';
       const capThreshold = snapshot.market_cap_threshold || 10e9;
       const mktValView = group === 'portanahung';
+      const intraday = snapshot.phase === 'intraday';
+      const closeHeader = $('#closeHeader');
+      if (closeHeader) {
+        closeHeader.textContent = intraday ? '盤中價' : '收盤';
+        closeHeader.title = intraday ? '美股盤中行情（排程定期更新）' : '收盤價';
+      }
       const changeHeader = $('#changeHeader');
       changeHeader.dataset.sort = mktValView ? 'market_value' : 'change_amount';
       changeHeader.textContent = mktValView ? 'MktVal' : '漲跌$';
-      changeHeader.title = mktValView ? '持股市值（美元）＝ Portanahung 各帳戶合計股數 × 收盤價' : '漲跌金額（美元）';
+      changeHeader.title = mktValView ? (intraday ? '持股市值（美元）＝ Portanahung 各帳戶合計股數 × 即時／盤中價' : '持股市值（美元）＝ Portanahung 各帳戶合計股數 × 收盤價') : '漲跌金額（美元）';
       if (mktValView && marketSort === 'change_amount') marketSort = 'market_value';
       if (!mktValView && marketSort === 'market_value') marketSort = 'change_amount';
       const inGroup = all ? snapshot.rows : snapshot.rows.filter(row => row.groups.includes(group));
@@ -507,6 +513,8 @@
         meta.push(`收盤複核 ${confirmed} / ${targets ?? '—'} 檔`);
       } else if (snapshot.phase === 'preliminary') {
         meta.push('初掃');
+      } else if (intraday) {
+        meta.push('盤中');
       }
       if (marketFilter !== 'all') meta.push(`符合 ${rows.length} 檔`);
       if (mktValView) {
@@ -522,7 +530,7 @@
           const label = live.price_mode === 'smartmid' ? 'MktVal 以即時價計' : 'MktVal 以今日收盤計';
           meta.push(`${label}（${live.count} 檔${Number.isFinite(at) ? ` · ${publishTime.format(at)}` : ''}）`);
         } else {
-          meta.push(`MktVal 以 ${snapshot.as_of.slice(5).replace('-', '/')} 收盤計`);
+          meta.push(`MktVal 以 ${snapshot.as_of.slice(5).replace('-', '/')} ${intraday ? '盤中價' : '收盤'}計`);
         }
       }
       const published = Date.parse(snapshot.published_at);
@@ -658,7 +666,8 @@
       if (inlineChartsLoading) {
         scanChartsMeta.textContent = `${countText} · 載入 K 線中…`;
       } else {
-        scanChartsMeta.textContent = `${countText} · ${inlineChartDays} 日線 · ${snapshot?.as_of || ''}`;
+        const intradayTag = snapshot?.phase === 'intraday' ? '（盤中）' : '';
+        scanChartsMeta.textContent = `${countText} · ${inlineChartDays} 日線 · ${snapshot?.as_of || ''}${intradayTag}`;
       }
       scanChartsMoreWrap.hidden = remaining <= 0;
       if (remaining > 0) {
@@ -802,9 +811,12 @@
     function attemptNotice(attempt) {
       if (!attempt || (snapshot && attempt.as_of < snapshot.as_of)) return '';
       const day = attempt.as_of || '';
-      const phase = attempt.phase === 'confirmation' ? '複核' : '初掃';
+      const phase = attempt.phase === 'confirmation' ? '複核' : attempt.phase === 'intraday' ? '盤中掃描' : '初掃';
       if (attempt.status === 'failed') return `${day} ${phase}未取得足夠行情。${snapshot ? '目前顯示最近一次發布的結果。' : ''}`;
-      if (attempt.status === 'partial') return `${day} ${phase}未取得新行情，已保留初掃資料並安排重試。`;
+      if (attempt.status === 'partial') {
+        if (attempt.phase === 'intraday') return `${day} 盤中掃描未取得新行情，已保留先前盤中資料並安排重試。`;
+        return `${day} ${phase}未取得新行情，已保留初掃資料並安排重試。`;
+      }
       if (attempt.status === 'running') return `${day} ${phase}進行中。${snapshot ? '完成後會發布新結果。' : ''}`;
       return '';
     }
@@ -1061,7 +1073,7 @@
       for (const link of $('#detailLinks').children) link.setAttribute('aria-label', `${link.textContent.trim()}（${symbol}，另開新分頁）`);
       $('#detailLinks').hidden = false;
     }
-    async function openStockDetail(symbol){const modal=$('#detailModal');modal.hidden=false;setDetailLinks(symbol);document.body.style.overflow='hidden';$('#detailTitle').textContent='個股詳細資料';$('#detailDate').textContent='載入中…';$('#detailBody').innerHTML='<div class="detail-load">載入日線、成交量與 MACD 資料…</div>';try{detailData=await api(`/api/stock-detail/${encodeURIComponent(symbol)}`);detailDays=60;$('#detailDate').textContent=`資料日期 ${detailData.date} · 日線 MACD(12,26,9)`;$('#detailBody').innerHTML=`<div class="detail-quote"><div class="detail-quote-main"><div class="detail-instrument"><strong id="detailInstrumentName"></strong><span id="detailInstrumentSymbol"></span></div><div class="detail-price-row"><span class="detail-price-caption">最新收盤價</span><strong id="detailPrice" class="detail-price"></strong><span id="detailDayChange" class="detail-daychange"></span></div></div><div id="detailLamps" class="detail-lamps"></div></div><div class="detail-ranges"><span class="range-label">顯示區間</span>${[15,30,60,90,120].map(n=>`<button data-days="${n}" class="${n===detailDays?'active':''}">${n}日</button>`).join('')}</div><div id="detailStats" class="detailstats"></div><div id="detailSignals" class="detail-signals" aria-live="polite"></div><div class="detailchart"><div class="detail-ma-legend" aria-label="K線均線顏色圖例"><span><i class="ma5"></i>MA5</span><span><i class="ma20"></i>MA20</span><span><i class="ma60"></i>MA60</span><span><i class="ma120"></i>MA120</span></div><div class="detail-chart-wrap"><span class="detail-chart-label price-label">K LINE</span><span class="detail-chart-label volume-label">VOL</span><span class="detail-chart-label macd-label">MACD</span><canvas id="detailChart" aria-label="${symbol} K線、MA5、MA20、MA60、MA120 均線、成交量與 MACD 合併圖"></canvas></div></div><div class="detail-legend"><span><i></i>MACD</span><span><i class="redline"></i>Signal</span><span><i class="bluebar"></i>Hist</span><span><i class="ma5"></i>5日均線</span><span><i class="ma20"></i>20日均線</span><span><i class="ma60"></i>60日均線</span><span><i class="ma120"></i>120日均線</span><span><i class="triangle"></i>金叉</span><span><i class="triangle down-triangle"></i>死叉</span></div>`;drawDetailCharts()}catch(e){$('#detailDate').textContent='';$('#detailBody').innerHTML=`<div class="detail-load">${e.message}</div>`}}
+    async function openStockDetail(symbol){const modal=$('#detailModal');modal.hidden=false;setDetailLinks(symbol);document.body.style.overflow='hidden';$('#detailTitle').textContent='個股詳細資料';$('#detailDate').textContent='載入中…';$('#detailBody').innerHTML='<div class="detail-load">載入日線、成交量與 MACD 資料…</div>';try{detailData=await api(`/api/stock-detail/${encodeURIComponent(symbol)}`);detailDays=60;const isIntraday=detailData.phase==='intraday';$('#detailDate').textContent=`資料日期 ${detailData.date}${isIntraday?'（盤中）':''} · 日線 MACD(12,26,9)`;$('#detailBody').innerHTML=`<div class="detail-quote"><div class="detail-quote-main"><div class="detail-instrument"><strong id="detailInstrumentName"></strong><span id="detailInstrumentSymbol"></span></div><div class="detail-price-row"><span class="detail-price-caption">${isIntraday?'最新盤中價':'最新收盤價'}</span><strong id="detailPrice" class="detail-price"></strong><span id="detailDayChange" class="detail-daychange"></span></div></div><div id="detailLamps" class="detail-lamps"></div></div><div class="detail-ranges"><span class="range-label">顯示區間</span>${[15,30,60,90,120].map(n=>`<button data-days="${n}" class="${n===detailDays?'active':''}">${n}日</button>`).join('')}</div><div id="detailStats" class="detailstats"></div><div id="detailSignals" class="detail-signals" aria-live="polite"></div><div class="detailchart"><div class="detail-ma-legend" aria-label="K線均線顏色圖例"><span><i class="ma5"></i>MA5</span><span><i class="ma20"></i>MA20</span><span><i class="ma60"></i>MA60</span><span><i class="ma120"></i>MA120</span></div><div class="detail-chart-wrap"><span class="detail-chart-label price-label">K LINE</span><span class="detail-chart-label volume-label">VOL</span><span class="detail-chart-label macd-label">MACD</span><canvas id="detailChart" aria-label="${symbol} K線、MA5、MA20、MA60、MA120 均線、成交量與 MACD 合併圖"></canvas></div></div><div class="detail-legend"><span><i></i>MACD</span><span><i class="redline"></i>Signal</span><span><i class="bluebar"></i>Hist</span><span><i class="ma5"></i>5日均線</span><span><i class="ma20"></i>20日均線</span><span><i class="ma60"></i>60日均線</span><span><i class="ma120"></i>120日均線</span><span><i class="triangle"></i>金叉</span><span><i class="triangle down-triangle"></i>死叉</span></div>`;drawDetailCharts()}catch(e){$('#detailDate').textContent='';$('#detailBody').innerHTML=`<div class="detail-load">${e.message}</div>`}}
     $('#detailBody').addEventListener('click',e=>{const days=e.target.dataset.days;if(!days)return;detailDays=Number(days);drawDetailCharts()});$('#detailClose').addEventListener('click',()=>{$('#detailModal').hidden=true;document.body.style.overflow=''});$('#detailModal').addEventListener('click',e=>{if(e.target.id==='detailModal'){$('#detailModal').hidden=true;document.body.style.overflow=''}});window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#detailModal').hidden){$('#detailModal').hidden=true;document.body.style.overflow=''}});window.addEventListener('resize',()=>{if(!$('#detailModal').hidden&&detailData)drawDetailCharts();redrawInlineCharts()});
     const managerPage = location.pathname === '/manage' || location.pathname.startsWith('/manage/');
     let publicShared = true, canEdit = false;

@@ -55,9 +55,16 @@ def init_schema(db):
         id INTEGER PRIMARY KEY, session_date TEXT NOT NULL, started_at TEXT NOT NULL,
         finished_at TEXT, status TEXT NOT NULL, target_count INTEGER NOT NULL DEFAULT 0,
         result_count INTEGER NOT NULL DEFAULT 0, error TEXT, missing TEXT NOT NULL DEFAULT '{}')""")
+    attempt_columns = {row[1] for row in db.execute("PRAGMA table_info(market_scan_attempts)")}
+    if "phase" not in attempt_columns:
+        db.execute("ALTER TABLE market_scan_attempts ADD COLUMN phase TEXT")
     # NULL pending means a confirmation has started but none has been published yet.
     db.execute("""CREATE TABLE IF NOT EXISTS market_scan_confirmations (
         session_date TEXT PRIMARY KEY, first_attempt_id INTEGER NOT NULL, pending TEXT)""")
+    # Track published scan phase ('intraday', 'preliminary', 'confirmation') separately so
+    # existing 5-column daily_market_scans snapshots stay schema-compatible.
+    db.execute("""CREATE TABLE IF NOT EXISTS market_scan_phases (
+        session_date TEXT PRIMARY KEY, phase TEXT NOT NULL, updated_at TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS market_bars (
         symbol TEXT NOT NULL, day TEXT NOT NULL, close REAL NOT NULL, volume REAL NOT NULL,
         PRIMARY KEY(symbol,day))""")
@@ -209,29 +216,109 @@ def latest_completed_session(db_path):
     return date.fromisoformat(latest) if latest else None
 
 
+def _has_table(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
 def _confirmation(db, day):
     # Web requests and the scheduler also read snapshots written before this table existed.
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_scan_confirmations'").fetchone():
+    if not _has_table(db, "market_scan_confirmations"):
         return None
     return db.execute("SELECT * FROM market_scan_confirmations WHERE session_date=?", (day,)).fetchone()
 
-def needs_scheduled_scan(db_path, session_date, *, phase="preliminary", max_partial_retries=2):
-    if phase not in ("preliminary", "confirmation"):
+
+def _stored_phase(db, day, confirmation=None):
+    if _has_table(db, "market_scan_phases"):
+        row = db.execute("SELECT phase FROM market_scan_phases WHERE session_date=?", (day,)).fetchone()
+        if row and row["phase"]:
+            return row["phase"]
+    if confirmation is None:
+        confirmation = _confirmation(db, day)
+    checked = confirmation is not None and confirmation["pending"] is not None
+    return "confirmation" if checked else "preliminary"
+
+
+def _attempt_phase(attempt, attempt_confirmation):
+    if "phase" in attempt.keys() and attempt["phase"]:
+        return attempt["phase"]
+    confirmation_attempt = attempt_confirmation and attempt["id"] >= attempt_confirmation["first_attempt_id"]
+    return "confirmation" if confirmation_attempt else "preliminary"
+
+
+def published_phase(db_path, session_date):
+    if not Path(db_path).is_file():
+        return None
+    day = session_date.isoformat() if isinstance(session_date, date) else str(session_date)
+    with _db(db_path, readonly=True) as db:
+        if not _has_table(db, "daily_market_scans"):
+            return None
+        if not db.execute("SELECT 1 FROM daily_market_scans WHERE session_date=?", (day,)).fetchone():
+            return None
+        return _stored_phase(db, day)
+
+
+INTRADAY_RETRY_BACKOFF = timedelta(minutes=15)
+
+
+def needs_scheduled_scan(db_path, session_date, *, phase="preliminary", max_partial_retries=2,
+                         now=None, intraday_interval=timedelta(minutes=30)):
+    if phase not in ("intraday", "preliminary", "confirmation"):
         raise ValueError("未知的掃描階段。")
     latest = latest_completed_session(db_path)
-    if latest != session_date:
-        if latest is not None and latest > session_date:
-            return False
-        if not Path(db_path).is_file():
-            return True
-        with _db(db_path, readonly=True) as db:
-            attempted = db.execute("SELECT COUNT(*) FROM market_scan_attempts WHERE session_date=?",
-                                   (session_date.isoformat(),)).fetchone()[0]
-        return attempted <= max_partial_retries
+    if latest is not None and latest > session_date:
+        return False
+    if not Path(db_path).is_file():
+        return True
     day = session_date.isoformat()
     with _db(db_path, readonly=True) as db:
         db.execute("BEGIN")
-        confirmation = _confirmation(db, day)
+        has_attempts = _has_table(db, "market_scan_attempts")
+        has_attempt_phase = has_attempts and any(
+            row[1] == "phase" for row in db.execute("PRAGMA table_info(market_scan_attempts)")
+        )
+        non_intraday_filter = " AND (phase IS NULL OR phase != 'intraday')" if has_attempt_phase else ""
+
+        if phase == "intraday":
+            current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+            if latest == session_date:
+                confirmation = _confirmation(db, day)
+                if _stored_phase(db, day, confirmation) != "intraday":
+                    return False
+                snapshot = db.execute("SELECT published_at FROM daily_market_scans WHERE session_date=?",
+                                      (day,)).fetchone()
+                if snapshot and snapshot["published_at"]:
+                    published_at = datetime.fromisoformat(snapshot["published_at"])
+                    if current - published_at < intraday_interval:
+                        return False
+            if has_attempts and has_attempt_phase:
+                last_intraday = db.execute(
+                    "SELECT status, started_at, finished_at FROM market_scan_attempts "
+                    "WHERE session_date=? AND phase='intraday' ORDER BY id DESC LIMIT 1",
+                    (day,),
+                ).fetchone()
+                if last_intraday and last_intraday["finished_at"]:
+                    finished_at = datetime.fromisoformat(last_intraday["finished_at"])
+                    cooldown = (
+                        min(intraday_interval, INTRADAY_RETRY_BACKOFF)
+                        if last_intraday["status"] in ("failed", "partial")
+                        else intraday_interval
+                    )
+                    if current - finished_at < cooldown:
+                        return False
+            return True
+
+        confirmation = _confirmation(db, day) if latest == session_date else None
+        saved_phase = _stored_phase(db, day, confirmation) if latest == session_date else None
+
+        if latest != session_date or (phase == "preliminary" and saved_phase == "intraday"):
+            if not has_attempts:
+                return True
+            attempted = db.execute(
+                f"SELECT COUNT(*) FROM market_scan_attempts WHERE session_date=?{non_intraday_filter}",
+                (day,),
+            ).fetchone()[0]
+            return attempted <= max_partial_retries
+
         if phase == "confirmation":
             if confirmation is None:
                 return True
@@ -245,9 +332,11 @@ def needs_scheduled_scan(db_path, session_date, *, phase="preliminary", max_part
         snapshot = db.execute("SELECT missing FROM daily_market_scans WHERE session_date=?", (day,)).fetchone()
         if not json.loads(snapshot["missing"]):
             return False
-        attempts = db.execute("""SELECT COUNT(*) FROM market_scan_attempts WHERE session_date=? AND id >
-                (SELECT MIN(id) FROM market_scan_attempts WHERE session_date=? AND status='complete')""",
-                              (day, day)).fetchone()[0]
+        attempts = db.execute(
+            f"""SELECT COUNT(*) FROM market_scan_attempts WHERE session_date=?{non_intraday_filter} AND id >
+                (SELECT MIN(id) FROM market_scan_attempts WHERE session_date=?{non_intraday_filter} AND status='complete')""",
+            (day, day),
+        ).fetchone()[0]
         return attempts < max_partial_retries
 
 def _load_groups(loader):
@@ -292,7 +381,10 @@ def _extend_confirmed_history(db_path, symbol, fresh, published_count):
         return fresh
     stored = pd.DataFrame.from_records(previous[::-1], columns=["day", "Open", "High", "Low", "Close", "Volume"])
     stored.index = pd.to_datetime(stored.pop("day"))
-    overlap = stored.loc[stored.index.intersection(fresh.index)]
+    # Compare strictly prior sessions so intraday/preliminary updates to the latest bar
+    # still reuse the verified historical prefix unless earlier closes split-adjusted.
+    prior_stored = stored.loc[stored.index < fresh.index[-1]]
+    overlap = prior_stored.loc[prior_stored.index.intersection(fresh.index)]
     if overlap.empty or not np.allclose(
             overlap["Close"], fresh.loc[overlap.index, "Close"], rtol=0, atol=0.00001):
         return fresh
@@ -367,7 +459,7 @@ def _cached_history_count(db_path, symbol, session):
         count += 1
     return count
 
-def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
+def _calculate(symbol, frame, session, *, db_path=None, published_count=0, intraday=False):
     if frame is None or not {"Close", "Volume"}.issubset(frame.columns):
         raise ValueError("無可用日線")
     columns = [column for column in ("Open", "High", "Low", "Close", "Volume") if column in frame.columns]
@@ -382,7 +474,8 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
     if data.empty:
         raise ValueError("無可用日線")
     if data.index[-1].date() != session:
-        raise ValueError(f"缺少當日收盤，最近資料為 {data.index[-1].date().isoformat()}")
+        label = "盤中行情" if intraday else "收盤"
+        raise ValueError(f"缺少當日{label}，最近資料為 {data.index[-1].date().isoformat()}")
     fresh_count = len(data)
     required_volume_bars = VOLUME_WINDOW + VOLUME_BASELINE_WINDOW
     if fresh_count < required_volume_bars and published_count:
@@ -444,7 +537,7 @@ def _calculate(symbol, frame, session, *, db_path=None, published_count=0):
         bars.append((symbol, index.date().isoformat(), *ohlc, float(values["Close"]), float(turnover)))
     return row, bars
 
-def _download_results(symbols, session, download, *, db_path, published_rows):
+def _download_results(symbols, session, download, *, db_path, published_rows, intraday=False):
     rows, bars, missing = {}, [], {}
     pending = list(symbols)
     cached_counts = {symbol: _cached_history_count(db_path, symbol, session) for symbol in pending}
@@ -455,8 +548,12 @@ def _download_results(symbols, session, download, *, db_path, published_rows):
         for start in range(0, len(pending), size):
             batch = pending[start:start + size]
             # Reuse the 200-bar SQLite history on routine daily scans. Newly added
-            # symbols still get a long initial download so their indicators warm up.
-            history_days = 45 if all(cached_counts.get(symbol, 0) >= PRICE_WINDOW for symbol in batch) else 390
+            # symbols (or symbols whose prefix failed a split/dividend overlap check)
+            # get a long download so their indicators warm up.
+            history_days = 45 if all(
+                cached_counts.get(symbol, 0) >= PRICE_WINDOW and not missing.get(symbol, "").startswith("日線不足")
+                for symbol in batch
+            ) else 390
             try:
                 frame = download(batch, start=(session - timedelta(days=history_days)).isoformat(),
                                  end=(session + timedelta(days=1)).isoformat(), interval="1d", auto_adjust=True,
@@ -472,7 +569,7 @@ def _download_results(symbols, session, download, *, db_path, published_rows):
                     published_count = min(int(published.get("bar_count") or PRICE_WINDOW),
                                            cached_counts.get(symbol, 0))
                     row, history = _calculate(symbol, _symbol_frame(frame, symbol, len(batch)), session,
-                                              db_path=db_path, published_count=published_count)
+                                              db_path=db_path, published_count=published_count, intraday=intraday)
                 except ValueError as exc:
                     reason = str(exc) if str(exc).startswith(("無", "缺少", "日線", "價格")) else "無法讀取日線資料"
                     if reason != "無可用日線" or symbol not in missing:
@@ -501,6 +598,7 @@ def backfill_symbols(db_path, symbols, *, download=None, skip_missing=False):
     day = session.isoformat()
     with _db(db_path, readonly=True) as db:
         saved = db.execute("SELECT results, missing FROM daily_market_scans WHERE session_date=?", (day,)).fetchone()
+        saved_phase = _stored_phase(db, day)
     known = set(json.loads(saved["results"]))
     if skip_missing:
         known.update(json.loads(saved["missing"]))
@@ -514,7 +612,8 @@ def backfill_symbols(db_path, symbols, *, download=None, skip_missing=False):
         except sqlite3.OperationalError:
             return 0  # a full scan is running; it will pick these symbols up
         fresh, bars, missing = _download_results(todo, session, download or yf.download,
-                                                 db_path=db_path, published_rows={})
+                                                 db_path=db_path, published_rows={},
+                                                 intraday=(saved_phase == "intraday"))
         with _db(db_path) as db:
             db.executemany(UPSERT_BARS_SQL, bars)
             row = db.execute("SELECT results, missing FROM daily_market_scans WHERE session_date=?", (day,)).fetchone()
@@ -532,10 +631,10 @@ def backfill_symbols(db_path, symbols, *, download=None, skip_missing=False):
 
 
 def run_scan(db_path, session_date, *, phase="preliminary", load_universe=None, download=None):
-    """Publish one session; the first confirmation re-fetches the entire initial roster."""
+    """Publish one session; intraday refreshes and closing phases each re-fetch the roster."""
     if type(session_date) is not date:
         raise TypeError("session_date must be a date")
-    if phase not in ("preliminary", "confirmation"):
+    if phase not in ("intraday", "preliminary", "confirmation"):
         raise ValueError("未知的掃描階段。")
     # This lock database has no portfolio data. SQLite releases its lock after a process crash.
     lock_path = str(Path(db_path).resolve()) + ".scan-lock"
@@ -557,22 +656,36 @@ def _run_locked(db_path, session, phase, loader, download):
                       error='上次掃描未完成。' WHERE status='running'""", (_now(),))
         saved = db.execute("SELECT * FROM daily_market_scans WHERE session_date=?", (day,)).fetchone()
         confirmation = _confirmation(db, day)
+        saved_phase = _stored_phase(db, day, confirmation) if saved else None
         groups = json.loads(saved["members"]) if saved else None
         rows = json.loads(saved["results"]) if saved else {}
         missing = json.loads(saved["missing"]) if saved else {}
         pending = json.loads(confirmation["pending"]) if confirmation and confirmation["pending"] is not None else None
-        if saved and ((phase == "preliminary" and (confirmation or not missing)) or pending == []):
+        if saved and (
+            (phase == "intraday" and saved_phase != "intraday")
+            or (phase == "preliminary" and saved_phase != "intraday" and (confirmation or not missing))
+            or pending == []
+        ):
             return dict(status="skipped", phase=phase, as_of=day, count=len(rows), target_count=len(rows) + len(missing),
                         missing_count=len(missing))
         attempt_started = _now()
-        attempt = db.execute("INSERT INTO market_scan_attempts(session_date,started_at,status) VALUES(?,?,'running')",
-                             (day, attempt_started)).lastrowid
+        attempt = db.execute(
+            "INSERT INTO market_scan_attempts(session_date,started_at,status,phase) VALUES(?,?,'running',?)",
+            (day, attempt_started, phase),
+        ).lastrowid
         if phase == "confirmation" and confirmation is None:
             db.execute("INSERT INTO market_scan_confirmations(session_date,first_attempt_id) VALUES(?,?)", (day, attempt))
+    upgrading_from_intraday = saved is not None and saved_phase == "intraday" and phase != "intraday"
     try:
         if groups is None:
             groups = _load_groups(loader)
             save_sheet_lists(db_path, groups, read_at=attempt_started)
+        elif upgrading_from_intraday:
+            try:
+                groups = _load_groups(loader)
+                save_sheet_lists(db_path, groups, read_at=attempt_started)
+            except ScanUnavailable:
+                pass
         targets = list(dict.fromkeys(s for symbols in groups.values() for s in symbols))
         # Include browser-specific holdings in the shared scan pass so their
         # prices, signals, and history are available from SQLite intraday.
@@ -590,19 +703,31 @@ def _run_locked(db_path, session, phase, loader, download):
         with _db(db_path) as db:
             db.execute("UPDATE market_scan_attempts SET target_count=?, result_count=? WHERE id=?",
                        (len(targets), len(rows), attempt))
-        if phase == "confirmation":
+        if phase == "intraday":
+            requested = targets
+            published_rows = rows
+            base_rows = dict(rows)
+        elif phase == "confirmation":
             requested = targets if pending is None else pending
+            published_rows = rows
+            base_rows = {} if upgrading_from_intraday else dict(rows)
+        elif upgrading_from_intraday:
+            requested = targets
+            published_rows = rows
+            base_rows = {}
         else:
             requested = [s for s in targets if s not in rows]
+            published_rows = {}
+            base_rows = dict(rows)
         fresh, bars, missing = _download_results(requested, session, download, db_path=db_path,
-                                                published_rows=rows if phase == "confirmation" else {})
+                                                published_rows=published_rows, intraday=(phase == "intraday"))
         if phase == "confirmation" and not fresh:
-            # Keep the already-published preliminary snapshot visible and retry
+            # Keep the already-published preliminary/intraday snapshot visible and retry
             # the confirmation later. A provider miss for one or every symbol
-            # must not turn good preliminary quotes into a failed publication.
+            # must not turn good quotes into a failed publication.
             retry_symbols = list(missing) or list(requested)
             finished = _now()
-            message = "複核未取得新行情；保留初掃資料，稍後重試。"
+            message = "複核未取得新行情；保留先前資料，稍後重試。" if upgrading_from_intraday else "複核未取得新行情；保留初掃資料，稍後重試。"
             with _db(db_path) as db:
                 db.execute("UPDATE market_scan_confirmations SET pending=? WHERE session_date=?",
                            (json.dumps(retry_symbols), day))
@@ -610,17 +735,33 @@ def _run_locked(db_path, session, phase, loader, download):
                             WHERE id=?""", (finished, len(rows), message, json.dumps(missing), attempt))
             return dict(status="partial", phase=phase, as_of=day, count=len(rows), target_count=len(targets),
                         missing_count=len(missing), confirmation_pending_count=len(retry_symbols))
-        rows.update(fresh)
-        if not rows:
+        if phase == "intraday" and saved is not None and not fresh:
+            finished = _now()
+            message = "盤中更新未取得新行情；保留先前盤中資料，稍後重試。"
+            with _db(db_path) as db:
+                db.execute("""UPDATE market_scan_attempts SET status='partial',finished_at=?,result_count=?,error=?,missing=?
+                            WHERE id=?""", (finished, len(rows), message, json.dumps(missing), attempt))
+            return dict(status="partial", phase=phase, as_of=day, count=len(rows), target_count=len(targets),
+                        missing_count=len(missing), confirmation_pending_count=None)
+        if not fresh and not base_rows:
+            if phase == "intraday":
+                raise ScanUnavailable("盤中掃描尚未取得任何有效行情；保留上一交易日資料並稍後重試。")
             raise ScanUnavailable("初掃尚未取得任何有效行情；保留上一交易日資料並稍後重試。")
+        rows = dict(base_rows)
+        rows.update(fresh)
         finished = _now()
         unavailable = {s: reason for s, reason in missing.items() if s not in rows}
         with _db(db_path) as db:
             db.executemany(UPSERT_BARS_SQL, bars)
             db.execute("""INSERT INTO daily_market_scans(session_date,published_at,members,results,missing)
                         VALUES(?,?,?,?,?) ON CONFLICT(session_date) DO UPDATE SET
-                        published_at=excluded.published_at,results=excluded.results,missing=excluded.missing""",
+                        published_at=excluded.published_at,members=excluded.members,
+                        results=excluded.results,missing=excluded.missing""",
                        (day, finished, json.dumps(groups), json.dumps(rows, allow_nan=False), json.dumps(unavailable)))
+            db.execute("""INSERT INTO market_scan_phases(session_date,phase,updated_at)
+                        VALUES(?,?,?) ON CONFLICT(session_date) DO UPDATE SET
+                        phase=excluded.phase,updated_at=excluded.updated_at""",
+                       (day, phase, finished))
             if phase == "confirmation":
                 db.execute("UPDATE market_scan_confirmations SET pending=? WHERE session_date=?",
                            (json.dumps(list(missing)), day))
@@ -656,6 +797,7 @@ def read_scan(db_path, group="all", as_of=None, *, portanahung_positions=None):
             saved = db.execute("SELECT * FROM daily_market_scans ORDER BY session_date DESC LIMIT 1").fetchone()
         attempt = db.execute("SELECT * FROM market_scan_attempts ORDER BY id DESC LIMIT 1").fetchone()
         confirmation = _confirmation(db, saved["session_date"]) if saved else None
+        saved_phase = _stored_phase(db, saved["session_date"], confirmation) if saved else None
         attempt_confirmation = _confirmation(db, attempt["session_date"]) if attempt else None
         persisted_lists = {}
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_universe_lists'").fetchone():
@@ -673,9 +815,8 @@ def read_scan(db_path, group="all", as_of=None, *, portanahung_positions=None):
             positions = {row[0]: row[1] for row in db.execute("SELECT symbol, shares FROM portanahung_positions")}
     latest_attempt = None
     if attempt:
-        confirmation_attempt = attempt_confirmation and attempt["id"] >= attempt_confirmation["first_attempt_id"]
         latest_attempt = dict(as_of=attempt["session_date"], status=attempt["status"],
-                              phase="confirmation" if confirmation_attempt else "preliminary",
+                              phase=_attempt_phase(attempt, attempt_confirmation),
                               started_at=attempt["started_at"], finished_at=attempt["finished_at"],
                               target_count=attempt["target_count"], count=attempt["result_count"],
                               error=attempt["error"], missing=json.loads(attempt["missing"]))
@@ -721,12 +862,12 @@ def read_scan(db_path, group="all", as_of=None, *, portanahung_positions=None):
             missing.append(dict(symbol=symbol, reason=reason, groups=list(ranks), group_ranks=ranks))
     if group == "all":
         rows.sort(key=lambda row: (-row["avg_dollar_volume"], row["symbol"]))
-    checked = confirmation is not None and confirmation["pending"] is not None
+    checked = saved_phase == "confirmation" and confirmation is not None and confirmation["pending"] is not None
     pending = set(json.loads(confirmation["pending"])) if checked else membership.keys()
     awaiting = [s for s in symbols if s in pending]
     return dict(status="complete", group=group, group_label=GROUP_LABELS.get(group, "全部"), groups=summaries,
                 as_of=saved["session_date"], published_at=saved["published_at"], latest_attempt=latest_attempt,
-                phase="confirmation" if checked else "preliminary", confirmation_pending=awaiting,
+                phase=saved_phase, confirmation_pending=awaiting,
                 confirmation_pending_count=len(awaiting),
                 target_count=len(symbols), count=len(rows), missing_count=len(missing), missing=missing, rows=rows,
                 volume_threshold=1.5, volume_window=VOLUME_WINDOW,

@@ -459,11 +459,15 @@ def delete_holding(symbol):
         return jsonify({"error": str(exc)}), 400
 
 
+def _active_session():
+    return market_scan_store.latest_completed_session(DB_PATH) or latest_due_session(datetime.now(timezone.utc))
+
+
 def fetch_macd(symbol):
-    session = latest_due_session(datetime.now(timezone.utc))
+    session = _active_session()
     frame = _stored_macd_history(symbol, session)
     if frame is None:
-        raise ValueError("資料庫尚無此股票的最新收盤行情；請等待每日初掃／複核完成。")
+        raise ValueError("資料庫尚無此股票的最新行情；請等待排程掃描完成。")
     return frame
 
 PORTANAHUNG_CACHE_SECONDS = 30
@@ -530,12 +534,15 @@ def portanahung_scan_payload(as_of=None):
         payload["rows"].append(row)
     payload["missing"] = remaining
     # MktVal uses Portanahung's newer quote (live SmartMid in trading hours, or today's close
-    # before the evening scan publishes); otherwise it stays on the scanned close.
+    # before the evening scan publishes); during an intraday scan, SmartMid stays preferred.
     quotes = (sync.get("quotes") or {}) if sync_info["ok"] else {}
+    is_intraday = payload.get("phase") == "intraday"
     live_count = 0
     for row in payload["rows"]:
         quote = quotes.get(row["symbol"])
-        if row["symbol"] in shares and quote and quote["as_of"] > payload["as_of"]:
+        if row["symbol"] in shares and quote and (
+            quote["as_of"] > payload["as_of"] or (is_intraday and quote["as_of"] == payload["as_of"])
+        ):
             row.update(live_price=quote["price"], live_change_pct=quote.get("day_change"),
                        live_as_of=quote["as_of"], live_mode=quote.get("mode"), live_updated_at=quote.get("updated_at"),
                        market_value=shares[row["symbol"]] * quote["price"], market_value_basis="live")
@@ -810,7 +817,7 @@ def stock_charts_batch():
             except ValueError:
                 raise ValueError("資料日期須為 YYYY-MM-DD。") from None
         else:
-            session = market_scan_store.latest_completed_session(DB_PATH) or latest_due_session(datetime.now(timezone.utc))
+            session = _active_session()
         session_iso = session.isoformat()
         charts = {}
         missing = []
@@ -831,7 +838,13 @@ def stock_charts_batch():
                         charts[symbol] = chart
             else:
                 missing = list(symbols)
-        return jsonify({"as_of": session_iso, "days": days, "charts": charts, "missing": missing})
+        return jsonify({
+            "as_of": session_iso,
+            "phase": market_scan_store.published_phase(DB_PATH, session),
+            "days": days,
+            "charts": charts,
+            "missing": missing,
+        })
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except sqlite3.Error:
@@ -842,7 +855,14 @@ def stock_charts_batch():
 def stock_detail(symbol):
     try:
         symbol = valid_symbol(symbol)
-        session = latest_due_session(datetime.now(timezone.utc))
+        raw_as_of = (request.args.get("as_of") or "").strip()
+        if raw_as_of:
+            try:
+                session = date.fromisoformat(raw_as_of)
+            except ValueError:
+                raise ValueError("資料日期須為 YYYY-MM-DD。") from None
+        else:
+            session = _active_session()
         frame = _stored_price_history(symbol, session, require_ohlc=True)
         if frame is None:
             raise ValueError("資料庫尚無此股票完整的日線資料；等待初掃／複核保存後即可查看。")
@@ -882,7 +902,13 @@ def stock_detail(symbol):
                 events.append({"kind": "positive", "label": "MACD 負轉正", "date": b["date"]})
             if a["macd"] >= 0 > b["macd"]:
                 events.append({"kind": "negative", "label": "MACD 正轉負", "date": b["date"]})
-        result = {"symbol": symbol, "date": points[-1]["date"] if points else "", "points": points, "events": list(reversed(events))}
+        result = {
+            "symbol": symbol,
+            "date": points[-1]["date"] if points else "",
+            "phase": market_scan_store.published_phase(DB_PATH, session),
+            "points": points,
+            "events": list(reversed(events)),
+        }
         return jsonify(result)
     except Exception as exc:
         if isinstance(exc, ValueError) and str(exc).startswith("資料庫尚無此股票"):
