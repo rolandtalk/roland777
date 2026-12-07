@@ -1,4 +1,4 @@
-"""Publish intraday, preliminary, and confirmation scans around US equity sessions."""
+"""Publish intraday (including 23-hour extended), preliminary, and confirmation US market scans."""
 
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -6,9 +6,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import exchange_calendars as xcals
+from dotenv import load_dotenv
 
+
+load_dotenv(Path(__file__).with_name(".env"))
 
 NEW_YORK = ZoneInfo("America/New_York")
+OVERNIGHT_START_HOUR = 21  # 21:00 ET the evening before a US trading session (23/5 schedule)
 INTRADAY_START_DELAY = timedelta(minutes=5)
 INTRADAY_REFRESH_INTERVAL = timedelta(
     minutes=max(5, int(os.environ.get("ROLAND777_INTRADAY_INTERVAL_MINUTES") or 30))
@@ -33,26 +37,56 @@ def latest_due_session(now: datetime) -> date:
     return _latest_due_close(now).date()
 
 
-def intraday_session(now: datetime) -> date | None:
-    """Return today's US trading session during regular hours (up to the preliminary scan)."""
+def session_boundaries(session: date) -> tuple[datetime, datetime, datetime]:
+    """Return (overnight_start_utc, session_open_utc, session_close_utc) for a US session."""
+    prev_day = session - timedelta(days=1)
+    overnight_start = datetime(
+        prev_day.year, prev_day.month, prev_day.day, OVERNIGHT_START_HOUR, 0, tzinfo=NEW_YORK
+    ).astimezone(timezone.utc)
+    market = xcals.get_calendar("XNYS")
+    day_label = session.isoformat()
+    if market.is_session(day_label):
+        session_open = market.session_open(day_label).to_pydatetime().astimezone(timezone.utc)
+        session_close = market.session_close(day_label).to_pydatetime().astimezone(timezone.utc)
+    else:
+        session_open = datetime(session.year, session.month, session.day, 9, 30, tzinfo=NEW_YORK).astimezone(timezone.utc)
+        session_close = datetime(session.year, session.month, session.day, 16, 0, tzinfo=NEW_YORK).astimezone(timezone.utc)
+    return overnight_start, session_open, session_close
+
+
+def _extended_hours_enabled(extended: bool | None) -> bool:
+    if extended is not None:
+        return bool(extended)
+    return bool(os.environ.get("MARKETDATA_API_TOKEN", "").strip())
+
+
+def intraday_session(now: datetime, *, extended: bool | None = None) -> date | None:
+    """Return the active US trading session during regular hours (or 23-hour extended hours with Market Data)."""
     if now.utcoffset() is None:
         raise ValueError("now must include a timezone")
+    use_extended = _extended_hours_enabled(extended)
     now_utc = now.astimezone(timezone.utc)
     ny_today = now_utc.astimezone(NEW_YORK).date()
     market = xcals.get_calendar("XNYS")
-    day_label = ny_today.isoformat()
-    if not market.is_session(day_label):
-        return None
-    session_open = market.session_open(day_label)
-    session_close = market.session_close(day_label)
-    if session_open + INTRADAY_START_DELAY <= now_utc < session_close + PRELIMINARY_DELAY:
-        return ny_today
+
+    if market.is_session(ny_today.isoformat()):
+        overnight_start, session_open, session_close = session_boundaries(ny_today)
+        window_start = (overnight_start if use_extended else session_open) + INTRADAY_START_DELAY
+        if window_start <= now_utc < session_close + PRELIMINARY_DELAY:
+            return ny_today
+
+    if use_extended:
+        ny_tomorrow = ny_today + timedelta(days=1)
+        if market.is_session(ny_tomorrow.isoformat()):
+            overnight_start, _, _ = session_boundaries(ny_tomorrow)
+            if now_utc >= overnight_start + INTRADAY_START_DELAY:
+                return ny_tomorrow
     return None
 
 
-def scheduled_target(now: datetime) -> tuple[date, str]:
+def scheduled_target(now: datetime, *, extended: bool | None = None) -> tuple[date, str]:
     """Return (session_date, phase) due at the given aware timestamp."""
-    active = intraday_session(now)
+    active = intraday_session(now, extended=extended)
     if active is not None:
         return active, "intraday"
     close = _latest_due_close(now)
@@ -159,5 +193,6 @@ if __name__ == "__main__":
         print(f"Reversal Alert refreshed ({reversal} symbols)", flush=True)
     result = run_if_due(db_path, now)
     if result is not None:
-        print(f"Market scan {result['as_of']} {result['phase']} {result['status']} "
+        source = f" [{result['data_source']}]" if result.get("data_source") else ""
+        print(f"Market scan {result['as_of']} {result['phase']} {result['status']}{source} "
               f"({result['count']}/{result['target_count']} symbols)", flush=True)

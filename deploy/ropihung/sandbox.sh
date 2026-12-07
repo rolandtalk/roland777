@@ -72,7 +72,11 @@ with open("/tmp/snapshot.db", "rb") as snapshot:
         ;;
     scan)
         exec "${box[@]}" --bind "$store/data" /data --setenv DENNY888_DB_PATH /data/portfolio.db \
-            --setenv XDG_CACHE_HOME /data/cache /venv/bin/python /app/scheduled_market_scan.py
+            --setenv XDG_CACHE_HOME /data/cache \
+            --setenv MARKETDATA_API_TOKEN "${MARKETDATA_API_TOKEN:-}" \
+            --setenv ROLAND777_INTRADAY_INTERVAL_MINUTES "${ROLAND777_INTRADAY_INTERVAL_MINUTES:-}" \
+            --setenv ROLAND777_MARKETDATA_MIN_CREDITS "${ROLAND777_MARKETDATA_MIN_CREDITS:-}" \
+            /venv/bin/python /app/scheduled_market_scan.py
         ;;
     serve)
         box+=(--bind "$store/data" /data --setenv DENNY888_DB_PATH /data/portfolio.db

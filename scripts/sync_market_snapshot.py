@@ -81,8 +81,12 @@ def sync(source_path, destination_path, *, include_bars=True):
         if db.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='market_scan_phases'").fetchone():
             db.execute("DELETE FROM main.market_scan_phases")
             if db.execute("SELECT 1 FROM incoming.sqlite_master WHERE type='table' AND name='market_scan_phases'").fetchone():
-                db.execute("INSERT INTO main.market_scan_phases (session_date,phase,updated_at) "
-                           "SELECT session_date,phase,updated_at FROM incoming.market_scan_phases")
+                main_cols = {row[1] for row in db.execute("PRAGMA main.table_info(market_scan_phases)")}
+                incoming_cols = {row[1] for row in db.execute("PRAGMA incoming.table_info(market_scan_phases)")}
+                cols = [row[1] for row in db.execute("PRAGMA main.table_info(market_scan_phases)")
+                        if row[1] in incoming_cols and row[1] in main_cols]
+                names = ",".join(f'"{c}"' for c in cols)
+                db.execute(f"INSERT INTO main.market_scan_phases ({names}) SELECT {names} FROM incoming.market_scan_phases")
         db.commit()
         return {"imported": True, "reason": reason, "source": source, "previous": destination}
 

@@ -6,6 +6,7 @@ ConditionPathExists=%h/.local/share/roland777/current/scheduled_market_scan.py
 
 [Service]
 Type=oneshot
+EnvironmentFile=-%h/.config/roland777/service.env
 UMask=0077
 # Keep the release and its virtualenv installed while the scan is running.
 ExecStart=/usr/bin/flock --shared --timeout 900 %h/.local/share/roland777/deploy.lock %h/.local/libexec/roland777/sandbox.sh scan %h/.local/share/roland777/current

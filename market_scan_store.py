@@ -61,10 +61,13 @@ def init_schema(db):
     # NULL pending means a confirmation has started but none has been published yet.
     db.execute("""CREATE TABLE IF NOT EXISTS market_scan_confirmations (
         session_date TEXT PRIMARY KEY, first_attempt_id INTEGER NOT NULL, pending TEXT)""")
-    # Track published scan phase ('intraday', 'preliminary', 'confirmation') separately so
-    # existing 5-column daily_market_scans snapshots stay schema-compatible.
+    # Track published scan phase ('intraday', 'preliminary', 'confirmation') and provider
+    # separately so existing 5-column daily_market_scans snapshots stay schema-compatible.
     db.execute("""CREATE TABLE IF NOT EXISTS market_scan_phases (
         session_date TEXT PRIMARY KEY, phase TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    phase_columns = {row[1] for row in db.execute("PRAGMA table_info(market_scan_phases)")}
+    if "source" not in phase_columns:
+        db.execute("ALTER TABLE market_scan_phases ADD COLUMN source TEXT")
     db.execute("""CREATE TABLE IF NOT EXISTS market_bars (
         symbol TEXT NOT NULL, day TEXT NOT NULL, close REAL NOT NULL, volume REAL NOT NULL,
         PRIMARY KEY(symbol,day))""")
@@ -236,6 +239,16 @@ def _stored_phase(db, day, confirmation=None):
         confirmation = _confirmation(db, day)
     checked = confirmation is not None and confirmation["pending"] is not None
     return "confirmation" if checked else "preliminary"
+
+
+def _stored_source(db, day):
+    if not _has_table(db, "market_scan_phases"):
+        return None
+    columns = {row[1] for row in db.execute("PRAGMA table_info(market_scan_phases)")}
+    if "source" not in columns:
+        return None
+    row = db.execute("SELECT source FROM market_scan_phases WHERE session_date=?", (day,)).fetchone()
+    return row["source"] if row and row["source"] else None
 
 
 def _attempt_phase(attempt, attempt_confirmation):
@@ -630,7 +643,170 @@ def backfill_symbols(db_path, symbols, *, download=None, skip_missing=False):
     return len(fresh)
 
 
-def run_scan(db_path, session_date, *, phase="preliminary", load_universe=None, download=None):
+def _load_stored_bars_for_marketdata(db, symbol, day):
+    """Return (prior_ohlcv_records, existing_today_bar_or_None) for one symbol."""
+    rows = db.execute(
+        "SELECT day,open,high,low,close,volume FROM market_bars "
+        "WHERE symbol=? AND day<=? ORDER BY day DESC LIMIT ?",
+        (symbol, day, PRICE_WINDOW),
+    ).fetchall()
+    existing_today = None
+    prior_desc = []
+    for row in rows:
+        if row["day"] == day:
+            existing_today = dict(row)
+            continue
+        if any(row[col] is None for col in ("open", "high", "low")):
+            break
+        prior_desc.append(row)
+        if len(prior_desc) >= PRICE_WINDOW - 1:
+            break
+    return list(reversed(prior_desc)), existing_today
+
+
+def _download_results_marketdata(
+    symbols,
+    session,
+    *,
+    db_path,
+    phase,
+    published_rows,
+    fallback_download=None,
+    now=None,
+):
+    """Fetch 23-hour intraday or closing OHLCV via Market Data, falling back to yfinance as needed."""
+    import marketdata_client
+    from scheduled_market_scan import session_boundaries
+
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    overnight_start, session_open, _ = session_boundaries(session)
+    overnight_start_ts = overnight_start.timestamp() - 300  # 5-minute clock tolerance before 21:00 ET
+    session_open_ts = session_open.timestamp()
+    regular_only = phase != "intraday"
+    day = session.isoformat()
+    reserve = marketdata_client.min_credit_reserve()
+
+    try:
+        snapshot, rate = marketdata_client.fetch_snapshot()
+        live_quotes = {}
+        if not regular_only:
+            if "remaining" in rate and rate["remaining"] < reserve:
+                raise marketdata_client.RateLimitError(
+                    f"Market Data 剩餘額度 {rate['remaining']} 低於保留值 {reserve}。"
+                )
+            live_quotes, rate = marketdata_client.fetch_bulk_quotes(symbols, min_remaining=reserve)
+    except marketdata_client.MarketDataError as exc:
+        print(f"Market Data fetch unavailable ({type(exc).__name__}): {exc}", flush=True)
+        if regular_only or current >= session_open:
+            rows, bars, missing = _download_results(
+                symbols, session, fallback_download or yf.download,
+                db_path=db_path, published_rows=published_rows, intraday=(phase == "intraday"),
+            )
+            return rows, bars, missing, "yfinance"
+        return {}, [], {s: "Market Data 暫時無法連線" for s in symbols}, "marketdata"
+
+    # Verify Market Data actually has fresh quotes for this session before allowing carry-forward.
+    fresh_quotes = 0
+    for symbol in symbols:
+        md_sym = marketdata_client.to_marketdata_symbol(symbol)
+        q = live_quotes.get(symbol) if not regular_only else snapshot.get(md_sym)
+        if q is None:
+            q = snapshot.get(md_sym)
+        selected = marketdata_client.smart_quote_price(
+            q, session_open_ts=session_open_ts, overnight_start_ts=overnight_start_ts, regular_only=regular_only
+        )
+        if selected and selected[2]:
+            fresh_quotes += 1
+
+    if fresh_quotes == 0:
+        if regular_only or current >= session_open:
+            rows, bars, missing = _download_results(
+                symbols, session, fallback_download or yf.download,
+                db_path=db_path, published_rows=published_rows, intraday=(phase == "intraday"),
+            )
+            return rows, bars, missing, "yfinance"
+        return {}, [], {s: "尚無當日盤中報價" for s in symbols}, "marketdata"
+
+    rows, bars, missing = {}, [], {}
+    yf_fallback = []
+    allow_carry_forward = not regular_only
+
+    with _db(db_path, readonly=True) as db:
+        has_bars_table = _has_table(db, "market_bars")
+        for symbol in symbols:
+            if not has_bars_table or not marketdata_client.is_us_equity_symbol(symbol):
+                yf_fallback.append(symbol)
+                continue
+            md_sym = marketdata_client.to_marketdata_symbol(symbol)
+            snap_q = snapshot.get(md_sym)
+            live_q = live_quotes.get(symbol) if not regular_only else None
+            primary_q = live_q or snap_q
+            if primary_q is None:
+                yf_fallback.append(symbol)
+                continue
+            prior_rows, existing_today = _load_stored_bars_for_marketdata(db, symbol, day)
+            if len(prior_rows) < MINIMUM_PRICE_BARS - 1:
+                yf_fallback.append(symbol)
+                continue
+            today_bar = marketdata_client.build_session_bar(
+                live_q,
+                session_open_ts=session_open_ts,
+                overnight_start_ts=overnight_start_ts,
+                regular_only=regular_only,
+                existing_today_bar=existing_today,
+                snapshot_quote=snap_q,
+                allow_carry_forward=allow_carry_forward,
+            )
+            if today_bar is None:
+                yf_fallback.append(symbol)
+                continue
+            o, h, lo, c, vol = today_bar
+            prev_close = float(prior_rows[-1]["close"])
+            selected = marketdata_client.smart_quote_price(
+                primary_q,
+                session_open_ts=session_open_ts,
+                overnight_start_ts=overnight_start_ts,
+                regular_only=regular_only,
+            )
+            is_regular_vol = bool(selected and selected[1])
+            if marketdata_client.looks_like_split(c, prev_close, primary_q, is_regular_volume=is_regular_vol):
+                yf_fallback.append(symbol)
+                continue
+
+            records = [
+                (r["day"], float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r["volume"]))
+                for r in prior_rows
+            ]
+            records.append((day, o, h, lo, c, vol))
+            frame = pd.DataFrame.from_records(records, columns=["day", "Open", "High", "Low", "Close", "Volume"])
+            frame.index = pd.to_datetime(frame.pop("day"))
+            try:
+                row, _ = _calculate(symbol, frame, session, intraday=(phase == "intraday"))
+            except ValueError as exc:
+                missing[symbol] = str(exc) if str(exc).startswith(("無", "缺少", "日線", "價格")) else "無法讀取日線資料"
+            else:
+                rows[symbol] = row
+                bars.append((symbol, day, o, h, lo, c, vol))
+
+    if yf_fallback:
+        if regular_only or current >= session_open:
+            fb_rows, fb_bars, fb_missing = _download_results(
+                yf_fallback, session, fallback_download or yf.download,
+                db_path=db_path, published_rows=published_rows, intraday=(phase == "intraday"),
+            )
+            rows.update(fb_rows)
+            bars.extend(fb_bars)
+            for sym, reason in fb_missing.items():
+                if sym not in rows:
+                    missing[sym] = reason
+        else:
+            for sym in yf_fallback:
+                missing[sym] = "等待美股開盤或歷史日線補齊"
+
+    return rows, bars, missing, "marketdata"
+
+
+def run_scan(db_path, session_date, *, phase="preliminary", load_universe=None, download=None, use_marketdata=None):
     """Publish one session; intraday refreshes and closing phases each re-fetch the roster."""
     if type(session_date) is not date:
         raise TypeError("session_date must be a date")
@@ -645,9 +821,14 @@ def run_scan(db_path, session_date, *, phase="preliminary", load_universe=None, 
             if "locked" not in str(exc).lower():
                 raise
             raise ScanUnavailable("已有掃描正在執行。") from exc
-        return _run_locked(db_path, session_date, phase, load_universe, download or yf.download)
+        if use_marketdata is None:
+            import marketdata_client
+            use_md = download is None and bool(marketdata_client.get_token())
+        else:
+            use_md = bool(use_marketdata)
+        return _run_locked(db_path, session_date, phase, load_universe, download or yf.download, use_marketdata=use_md)
 
-def _run_locked(db_path, session, phase, loader, download):
+def _run_locked(db_path, session, phase, loader, download, *, use_marketdata=False):
     day = session.isoformat()
     with _db(db_path) as db:
         db.execute("PRAGMA journal_mode=WAL")
@@ -719,8 +900,17 @@ def _run_locked(db_path, session, phase, loader, download):
             requested = [s for s in targets if s not in rows]
             published_rows = {}
             base_rows = dict(rows)
-        fresh, bars, missing = _download_results(requested, session, download, db_path=db_path,
-                                                published_rows=published_rows, intraday=(phase == "intraday"))
+        if use_marketdata:
+            fresh, bars, missing, data_source = _download_results_marketdata(
+                requested, session, db_path=db_path, phase=phase,
+                published_rows=published_rows, fallback_download=download,
+            )
+        else:
+            fresh, bars, missing = _download_results(
+                requested, session, download, db_path=db_path,
+                published_rows=published_rows, intraday=(phase == "intraday"),
+            )
+            data_source = "yfinance"
         if phase == "confirmation" and not fresh:
             # Keep the already-published preliminary/intraday snapshot visible and retry
             # the confirmation later. A provider miss for one or every symbol
@@ -734,7 +924,8 @@ def _run_locked(db_path, session, phase, loader, download):
                 db.execute("""UPDATE market_scan_attempts SET status='partial',finished_at=?,result_count=?,error=?,missing=?
                             WHERE id=?""", (finished, len(rows), message, json.dumps(missing), attempt))
             return dict(status="partial", phase=phase, as_of=day, count=len(rows), target_count=len(targets),
-                        missing_count=len(missing), confirmation_pending_count=len(retry_symbols))
+                        missing_count=len(missing), confirmation_pending_count=len(retry_symbols),
+                        data_source=data_source)
         if phase == "intraday" and saved is not None and not fresh:
             finished = _now()
             message = "盤中更新未取得新行情；保留先前盤中資料，稍後重試。"
@@ -742,7 +933,7 @@ def _run_locked(db_path, session, phase, loader, download):
                 db.execute("""UPDATE market_scan_attempts SET status='partial',finished_at=?,result_count=?,error=?,missing=?
                             WHERE id=?""", (finished, len(rows), message, json.dumps(missing), attempt))
             return dict(status="partial", phase=phase, as_of=day, count=len(rows), target_count=len(targets),
-                        missing_count=len(missing), confirmation_pending_count=None)
+                        missing_count=len(missing), confirmation_pending_count=None, data_source=data_source)
         if not fresh and not base_rows:
             if phase == "intraday":
                 raise ScanUnavailable("盤中掃描尚未取得任何有效行情；保留上一交易日資料並稍後重試。")
@@ -758,10 +949,10 @@ def _run_locked(db_path, session, phase, loader, download):
                         published_at=excluded.published_at,members=excluded.members,
                         results=excluded.results,missing=excluded.missing""",
                        (day, finished, json.dumps(groups), json.dumps(rows, allow_nan=False), json.dumps(unavailable)))
-            db.execute("""INSERT INTO market_scan_phases(session_date,phase,updated_at)
-                        VALUES(?,?,?) ON CONFLICT(session_date) DO UPDATE SET
-                        phase=excluded.phase,updated_at=excluded.updated_at""",
-                       (day, phase, finished))
+            db.execute("""INSERT INTO market_scan_phases(session_date,phase,updated_at,source)
+                        VALUES(?,?,?,?) ON CONFLICT(session_date) DO UPDATE SET
+                        phase=excluded.phase,updated_at=excluded.updated_at,source=excluded.source""",
+                       (day, phase, finished, data_source))
             if phase == "confirmation":
                 db.execute("UPDATE market_scan_confirmations SET pending=? WHERE session_date=?",
                            (json.dumps(list(missing)), day))
@@ -770,7 +961,8 @@ def _run_locked(db_path, session, phase, loader, download):
         if phase == "confirmation":
             confirm_sheet_lists(db_path, finished)
         return dict(status="complete", phase=phase, as_of=day, count=len(rows), target_count=len(targets),
-                    missing_count=len(unavailable), confirmation_pending_count=len(missing) if phase == "confirmation" else None)
+                    missing_count=len(unavailable), confirmation_pending_count=len(missing) if phase == "confirmation" else None,
+                    data_source=data_source)
     except Exception as exc:
         message = str(exc) if isinstance(exc, ScanUnavailable) else "掃描未完成，請查看排程紀錄。"
         with _db(db_path) as db:
@@ -798,6 +990,7 @@ def read_scan(db_path, group="all", as_of=None, *, portanahung_positions=None):
         attempt = db.execute("SELECT * FROM market_scan_attempts ORDER BY id DESC LIMIT 1").fetchone()
         confirmation = _confirmation(db, saved["session_date"]) if saved else None
         saved_phase = _stored_phase(db, saved["session_date"], confirmation) if saved else None
+        saved_source = _stored_source(db, saved["session_date"]) if saved else None
         attempt_confirmation = _confirmation(db, attempt["session_date"]) if attempt else None
         persisted_lists = {}
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_universe_lists'").fetchone():
@@ -867,7 +1060,7 @@ def read_scan(db_path, group="all", as_of=None, *, portanahung_positions=None):
     awaiting = [s for s in symbols if s in pending]
     return dict(status="complete", group=group, group_label=GROUP_LABELS.get(group, "全部"), groups=summaries,
                 as_of=saved["session_date"], published_at=saved["published_at"], latest_attempt=latest_attempt,
-                phase=saved_phase, confirmation_pending=awaiting,
+                phase=saved_phase, data_source=saved_source or "yfinance", confirmation_pending=awaiting,
                 confirmation_pending_count=len(awaiting),
                 target_count=len(symbols), count=len(rows), missing_count=len(missing), missing=missing, rows=rows,
                 volume_threshold=1.5, volume_window=VOLUME_WINDOW,

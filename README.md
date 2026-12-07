@@ -6,7 +6,7 @@
 
 本專案由 [dennyroland/Denny777](https://github.com/dennyroland/Denny777) 複製而來，另外加入：
 
-- **美股盤中掃描**：美股開盤 5 分鐘後（美東 09:35）每 30 分鐘透過排程抓取當日盤中 OHLCV 更新表列、K 線、MACD 與訊號（標示為「盤中」，可用 `ROLAND777_INTRADAY_INTERVAL_MINUTES` 調整間隔），收盤後再由初掃與複核覆寫為正式收盤行情。
+- **Market Data 23 小時行情掃描**：設定 `MARKETDATA_API_TOKEN` 後，排程優先使用 [Market Data](https://www.marketdata.app/)（`api.marketdata.app` `feed=cached&extended=true`，每次批次 200 檔僅耗 1 credit，另以 1 credit 取得全市場 OHLCV 快照），涵蓋美股 23 小時交易（美東前一日 21:05 夜盤、盤前至盤中每 30 分鐘更新，收盤後由初掃與複核鎖定正式收盤 OHLCV）；並保留每日信用額度底線（`ROLAND777_MARKETDATA_MIN_CREDITS`，預設 1500）以不影響 Portanahung。未設定 token、新股歷史補齊、除權分割校正或非美股代號則自動退回 `yfinance`（無 token 時僅於正規盤 09:35–16:20 ET 執行盤中掃描）。
 - **Mk Cap >10B 開關**（預設開啟）：只顯示市值逾 100 億美元的股票。
 - **Portanahung 持股** 股票區塊：每次重新整理經 Pi 本機 `127.0.0.1:8176` 同步 [Portanahung](https://github.com/rolandtalk/portanahung2026apr) 持股，「漲跌$」欄改為持股市值 **MktVal**。
 - 獨立的 **觀察清單與 ETF清單** Google Sheet（不與 Denny777 共用；可用 `ROLAND777_MARKET_LISTS_CSV` 覆寫 CSV 匯出網址）。
@@ -80,7 +80,7 @@ systemctl --user status roland777.service roland777-deploy.timer roland777-marke
 curl -fsS http://127.0.0.1:5005/healthz
 ```
 
-可在 `~/.config/roland777/service.env` 指定 `SHEET_ID`、`SHEET_GID` 或 `ROLAND777_PORT`。未設定 Google Sheet 時，仍可在 APP 管理持股。
+可在 `~/.config/roland777/service.env` 指定 `MARKETDATA_API_TOKEN`、`ROLAND777_INTRADAY_INTERVAL_MINUTES`、`ROLAND777_MARKETDATA_MIN_CREDITS`、`SHEET_ID`、`SHEET_GID` 或 `ROLAND777_PORT`。未設定 Google Sheet 時，仍可在 APP 管理持股。
 
 正式網域為 `https://roland777.usdollar.win`。Pi 以公開瀏覽模式提供市場掃描，個人持股透過 `/api/my-holdings` 管理。
 

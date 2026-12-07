@@ -186,7 +186,7 @@
           <div><dt>股票觀察清單</dt><dd><a href="https://docs.google.com/spreadsheets/d/1msS_7fXj5WglcniWO-_R-121lUq6jL5ItLEwptccC84/edit?usp=sharing" target="_blank" rel="noopener noreferrer">股票與 ETF 觀察清單（Google Sheet）</a></dd></div>
           <div><dt>Reversal Alert 清單</dt><dd><a href="https://docs.google.com/spreadsheets/d/1Rq-qt_rg6JiGX63xOcr2pvR-HWoILhL2fqeOrrO37Og/edit?usp=sharing" target="_blank" rel="noopener noreferrer">Reversal Alert 股票清單（Google Sheet）</a>（讀取 <code>symbols</code> 分頁中未停用的代號，排程每 15 分鐘同步並補抓新代號行情）</dd></div>
           <div><dt>Portanahung 持股同步</dt><dd>每次開啟或重新整理頁面、切換到「Portanahung 持股」區塊，或 App 回到前景時，伺服器透過 Pi 本機連線 <code>http://127.0.0.1:8176/api/portfolios</code> 讀取 <a href="https://github.com/rolandtalk/portanahung2026apr" target="_blank" rel="noopener noreferrer">Portanahung</a> 各帳戶（CUB、PSC、DBS、FT）持股，不經公開 tunnel。只使用代號、合計股數與 Portanahung 已取得的報價：交易時段 MktVal ＝ 股數 × 即時價（Marketdata.app SmartMid，金色數字），收盤後至晚間掃描發布前用當日收盤價，其餘時間用掃描收盤價；訊號欄位一律以日線收盤計算。30 秒內重複刷新沿用同一份資料。新增的持股約 5 分鐘內由排程補抓行情；讀取失敗時顯示上一份成功同步的版本，並在摘要列標示同步時間。</dd></div>
-          <div><dt>日線行情資料</dt><dd>正式站透過 <a href="https://ranaroussi.github.io/yfinance/" target="_blank" rel="noopener noreferrer">yfinance</a> 取得 <a href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">Yahoo Finance</a> 行情：美股開盤後每 30 分鐘更新當日盤中資料，收盤後再以初掃與複核覆寫為正式收盤行情。</dd></div>
+          <div><dt>日線行情資料</dt><dd>正式站優先透過 <a href="https://www.marketdata.app/" target="_blank" rel="noopener noreferrer">Market Data</a>（<code>api.marketdata.app</code>，cached bulk quotes）涵蓋美股 23 小時交易（美東前一日 21:00 夜盤、盤前至盤中每 30 分鐘更新，收盤後以初掃與複核鎖定正式收盤 OHLCV）；新股歷史補齊、除權分割校正與非美股代號則自動退回 <a href="https://ranaroussi.github.io/yfinance/" target="_blank" rel="noopener noreferrer">yfinance</a>。</dd></div>
         </dl>
       </div>
     </dialog>
@@ -516,6 +516,7 @@
       } else if (intraday) {
         meta.push('盤中');
       }
+      if (snapshot.data_source === 'marketdata') meta.push('Market Data');
       if (marketFilter !== 'all') meta.push(`符合 ${rows.length} 檔`);
       if (mktValView) {
         const total = rows.reduce((sum, row) => sum + (Number(row.market_value) || 0), 0);
