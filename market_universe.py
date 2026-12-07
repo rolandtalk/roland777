@@ -116,6 +116,11 @@ def validate_sp500(values):
     return members
 
 
+def _strip_wiki_cell(cell):
+    cleaned = re.sub(r"<sup\b[^>]*>.*?</sup>", "", cell, flags=re.S | re.I)
+    return html.unescape(re.sub(r"<[^>]+>", "", cleaned)).strip()
+
+
 def sp500_symbols():
     try:
         page = fetch_text(SP500_PAGE)
@@ -123,7 +128,7 @@ def sp500_symbols():
         if not table:
             raise ValueError("找不到 S&P 500 成分表")
         cells = re.findall(r"<tr\b[^>]*>\s*<td\b[^>]*>(.*?)</td>", table[1], re.S)
-        return validate_sp500(html.unescape(re.sub(r"<[^>]+>", "", cell)) for cell in cells)
+        return validate_sp500(_strip_wiki_cell(cell) for cell in cells)
     except (OSError, ValueError) as exc:
         logging.warning("S&P 500 constituent table unavailable (%s); trying CSV mirror", exc)
         rows = csv.DictReader(io.StringIO(fetch_text(SP500_MIRROR)))
@@ -144,7 +149,7 @@ def midcap400_symbols():
         cells = re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", row, re.S)
         if not cells:
             continue
-        ticker = html.unescape(re.sub(r"<[^>]+>", "", cells[0])).strip()
+        ticker = _strip_wiki_cell(cells[0])
         if ticker.casefold() in {"symbol", "ticker"}:
             continue
         if ticker:
@@ -165,7 +170,7 @@ def dow_symbols():
     for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", table[1], re.S):
         cells = re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.S)
         if len(cells) >= 3:
-            value = html.unescape(re.sub(r"<[^>]+>", "", cells[2])).strip()
+            value = _strip_wiki_cell(cells[2])
             if value:
                 symbols.append(yahoo_symbol(value))
     symbols = list(dict.fromkeys(symbols))

@@ -39,3 +39,13 @@ class UniverseTests(unittest.TestCase):
         sample = "美股觀察名單,美股ETF名單\nQQQ,AIQ\nTSM,\n"
         self.assertEqual(universe.symbols_from_column(sample, "美股觀察名單", "觀察清單"), ["QQQ", "TSM"])
         self.assertEqual(universe.symbols_from_column(sample, "美股ETF名單", "ETF清單"), ["AIQ"])
+
+    def test_midcap400_strips_wikipedia_sup_footnotes(self):
+        symbols = [f"M{i}" for i in range(399)]
+        rows = "".join(f"<tr><td>{s}</td><td>Co</td></tr>" for s in symbols)
+        rows += '<tr><td>TXCP<sup class="reference"><a href="#cite_note-35">[35]</a></sup></td><td>Texas</td></tr>'
+        html = f'<table id="constituents"><tr><th>Symbol</th><th>Company</th></tr>{rows}</table>'
+        with patch.object(universe, "fetch_text", return_value=html):
+            members = universe.midcap400_symbols()
+        self.assertEqual(len(members), 400)
+        self.assertEqual(members[-1], "TXCP")
