@@ -183,6 +183,7 @@
         <dl class="remark-links">
           <div><dt>GitHub repo</dt><dd><a href="https://github.com/rolandtalk/roland777" target="_blank" rel="noopener noreferrer">rolandtalk/roland777</a></dd></div>
           <div><dt>正式網址</dt><dd><a href="https://roland777.usdollar.win/" target="_blank" rel="noopener noreferrer">roland777.usdollar.win</a></dd></div>
+          <div><dt>部署主機</dt><dd><code id="remarkHost">ropihung</code></dd></div>
           <div><dt>股票觀察清單</dt><dd><a href="https://docs.google.com/spreadsheets/d/1msS_7fXj5WglcniWO-_R-121lUq6jL5ItLEwptccC84/edit?usp=sharing" target="_blank" rel="noopener noreferrer">股票與 ETF 觀察清單（Google Sheet）</a></dd></div>
           <div><dt>Reversal Alert 清單</dt><dd><a href="https://docs.google.com/spreadsheets/d/1Rq-qt_rg6JiGX63xOcr2pvR-HWoILhL2fqeOrrO37Og/edit?usp=sharing" target="_blank" rel="noopener noreferrer">Reversal Alert 股票清單（Google Sheet）</a>（讀取 <code>symbols</code> 分頁中未停用的代號，排程每 15 分鐘同步並補抓新代號行情）</dd></div>
           <div><dt>Portanahung 持股同步</dt><dd>每次開啟或重新整理頁面、切換到「Portanahung 持股」區塊，或 App 回到前景時，伺服器透過 Pi 本機連線 <code>http://127.0.0.1:8176/api/portfolios</code> 讀取 <a href="https://github.com/rolandtalk/portanahung2026apr" target="_blank" rel="noopener noreferrer">Portanahung</a> 各帳戶（CUB、PSC、DBS、FT）持股，不經公開 tunnel。只使用代號、合計股數與 Portanahung 已取得的報價：交易時段 MktVal ＝ 股數 × 即時價（Marketdata.app SmartMid，金色數字），收盤後至晚間掃描發布前用當日收盤價，其餘時間用掃描收盤價；訊號欄位一律以日線收盤計算。30 秒內重複刷新沿用同一份資料。新增的持股約 5 分鐘內由排程補抓行情；讀取失敗時顯示上一份成功同步的版本，並在摘要列標示同步時間。</dd></div>
@@ -447,6 +448,7 @@
 
     function drawMarketRows() {
       if (!snapshot) return;
+      if (snapshot.host && $('#remarkHost')) $('#remarkHost').textContent = snapshot.host;
       const group = $('#marketGroup').value;
       const all = group === 'all';
       const capThreshold = snapshot.market_cap_threshold || 10e9;

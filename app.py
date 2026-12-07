@@ -8,6 +8,7 @@ import urllib.request
 import math
 import os
 import re
+import socket
 import threading
 import uuid
 from contextlib import closing, contextmanager
@@ -29,6 +30,7 @@ load_dotenv(ROOT / ".env")
 DB_PATH = Path(os.environ.get("DENNY888_DB_PATH") or ROOT / "portfolio.db")
 revision_file = ROOT / ".deploy-revision"
 RELEASE_COMMIT = revision_file.read_text().strip() if revision_file.is_file() else None
+HOST_NAME = socket.gethostname()
 app = Flask(__name__, static_folder="static")
 PRICE_CACHE = {}
 DETAIL_CACHE = {}
@@ -571,6 +573,7 @@ def market_scan():
             payload = portanahung_scan_payload(request.args.get("as_of"))
         else:
             payload = market_scan_store.read_scan(DB_PATH, group, request.args.get("as_of"))
+        payload["host"] = HOST_NAME
     except ValueError as exc:
         return jsonify(error=str(exc)), 400
     except sqlite3.Error:
